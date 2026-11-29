@@ -1,0 +1,53 @@
+name: Rebate preview pilot
+on:
+  pull_request:
+    paths:
+      - 'forus-rebate-preview/**'
+      - 'tests/rebate-preview.php'
+      - '.github/workflows/rebate-preview.yml'
+      - 'partner-kit/**'
+permissions:
+  contents: read
+jobs:
+  wordpress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: wordpress
+          MYSQL_ROOT_PASSWORD: disposable_password
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          tools: wp-cli
+          coverage: none
+      - name: Install WordPress and the packaged plugin
+        run: |
+          php -l forus-rebate-preview/forus-rebate-preview.php
+          php -l tests/rebate-preview.php
+          python3 partner-kit/package.py
+          mkdir site
+          wp core download --path=site
+          wp config create --path=site --dbname=wordpress --dbuser=root --dbpass=disposable_password --dbhost=127.0.0.1:3306
+          wp core install --path=site --url=http://localhost --title=pilot --admin_user=testadmin --admin_password=disposable_admin_password --admin_email=test@example.test --skip-email
+          wp plugin install "$PWD/dist/forus-rebate-preview.zip" --activate --path=site
+          wp eval-file "$PWD/tests/rebate-preview.php" --user=testadmin --path=site
+      - name: Exercise WooCommerce product storage and display
+        run: |
+          wp plugin install woocommerce --activate --path=site
+          wp eval-file "$PWD/tests/rebate-preview.php" --user=testadmin --path=site
+          wp core version --path=site
+          wp plugin get woocommerce --field=version --path=site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merchant-rebate-pilot
+          path: dist/*.zip
