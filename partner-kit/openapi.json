@@ -1,0 +1,328 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "FORUS partner rebate pilot",
+    "version": "1.0.0",
+    "description": "Sandbox programme discovery and non-settling preview. Requires rebates:read."
+  },
+  "servers": [
+    {
+      "url": "https://sandbox-api.forus.digital"
+    }
+  ],
+  "security": [
+    {
+      "sandboxBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/rebates/programmes": {
+      "get": {
+        "operationId": "listProgrammes",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "enum": [
+                        "list"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Programme"
+                      }
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "data",
+                    "has_more"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid or missing sandbox credential"
+          },
+          "403": {
+            "description": "Insufficient scope"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Sandbox unavailable"
+          }
+        }
+      }
+    },
+    "/v1/rebates/calculations/preview": {
+      "post": {
+        "operationId": "previewRebate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewInput"
+              },
+              "example": {
+                "programme_id": "prg_example",
+                "participant_id": "merchant-demo",
+                "category": "retail",
+                "amount": 75000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid or missing sandbox credential"
+          },
+          "403": {
+            "description": "Insufficient scope"
+          },
+          "404": {
+            "description": "Programme unavailable in this tenant"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Sandbox unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sandboxBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Organisation test key with rebates:read."
+      }
+    },
+    "schemas": {
+      "Programme": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "rebate_programme"
+            ]
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "vertical": {
+            "type": "string"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "min_spend": {
+                  "type": "integer"
+                },
+                "max_spend": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "rebate_pct": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "min_spend",
+                "max_spend",
+                "rebate_pct"
+              ]
+            }
+          },
+          "settlement_cycle": {
+            "type": "string",
+            "enum": [
+              "weekly",
+              "monthly",
+              "quarterly"
+            ]
+          },
+          "wallet_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "environment",
+          "name",
+          "vertical",
+          "rules",
+          "settlement_cycle",
+          "wallet_id",
+          "created_at"
+        ]
+      },
+      "PreviewInput": {
+        "type": "object",
+        "properties": {
+          "programme_id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "participant_id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "programme_id",
+          "participant_id",
+          "category",
+          "amount"
+        ],
+        "additionalProperties": false
+      },
+      "Preview": {
+        "type": "object",
+        "properties": {
+          "programme_id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "participant_id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "rebate_calculation"
+            ]
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test"
+            ]
+          },
+          "amount_unit": {
+            "type": "string",
+            "enum": [
+              "minor"
+            ]
+          },
+          "rebate_amount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rebate_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "settlement_performed": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "rounding": {
+            "type": "string",
+            "enum": [
+              "half_up"
+            ]
+          },
+          "engine_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "programme_id",
+          "participant_id",
+          "category",
+          "amount",
+          "id",
+          "object",
+          "environment",
+          "amount_unit",
+          "rebate_amount",
+          "rebate_pct",
+          "settlement_performed",
+          "rounding",
+          "engine_version"
+        ]
+      }
+    }
+  }
+}
