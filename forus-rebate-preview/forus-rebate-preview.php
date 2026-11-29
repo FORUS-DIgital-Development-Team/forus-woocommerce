@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FORUS Sandbox Rebate Preview
  * Description: Preview a FORUS rebate and publish a labelled example on WordPress or a WooCommerce product.
- * Version: 0.1.0
+ * Version: 0.2.0
  * Requires at least: 6.0
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
@@ -37,11 +37,11 @@ function money( int $minor ): string {
 	return sprintf( 'R%d.%02d', intdiv( $minor, 100 ), $minor % 100 );
 }
 
-function quote( int $amount ) {
+function quote( int $amount, string $participant = 'merchant-demo' ) {
 	if ( ! configured() || $amount < 1 || $amount > 999999999 ) {
 		return new \WP_Error( 'config', 'Set the sandbox programme and test key, then enter a positive ZAR amount.' );
 	}
-	$body = array( 'programme_id' => programme(), 'participant_id' => 'merchant-demo', 'category' => 'retail', 'amount' => $amount );
+	$body = array( 'programme_id' => programme(), 'participant_id' => $participant, 'category' => 'retail', 'amount' => $amount );
 	$response = wp_safe_remote_post( ENDPOINT, array(
 		'headers' => array( 'Authorization' => 'Bearer ' . FORUS_REBATE_TEST_KEY, 'Content-Type' => 'application/json' ),
 		'body' => wp_json_encode( $body ), 'redirection' => 0, 'timeout' => 10, 'limit_response_size' => 16384,
@@ -65,7 +65,11 @@ function quote( int $amount ) {
 		|| ! is_int( $rebate ) || $rebate < 0 || $rebate > $amount ) {
 		return new \WP_Error( 'evidence', 'Sandbox calculation could not be verified.' );
 	}
-	return array( 'amount' => $amount, 'rebate' => $rebate, 'programme' => programme(), 'time' => time() );
+	$calculation = $data['id'] ?? null;
+	if ( 'merchant-demo' !== $participant && ( ! is_string( $calculation ) || ! preg_match( '/^calc_[a-f0-9-]{36}$/iD', $calculation ) ) ) {
+		return new \WP_Error( 'calculation', 'Sandbox calculation reference is missing.' );
+	}
+	return array( 'calculation' => $calculation, 'amount' => $amount, 'rebate' => $rebate, 'programme' => programme(), 'time' => time() );
 }
 
 function product_amount( $product ): ?int {
@@ -191,3 +195,5 @@ function page(): void {
 add_action( 'admin_menu', static function () {
 	add_management_page( 'FORUS sandbox rebates', 'FORUS sandbox rebates', capability(), 'forus-rebate-preview', __NAMESPACE__ . '\\page' );
 } );
+
+require_once __DIR__ . '/customer-cashback.php';
