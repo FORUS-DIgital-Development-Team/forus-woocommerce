@@ -93,9 +93,11 @@ jobs:
           wp config set FORUS_WP_CLIENT_ID synthetic-wordpress --path=.test-site
           wp config set FORUS_WP_CLIENT_SECRET synthetic-placeholder --path=.test-site
           wp plugin activate forus-identity --path=.test-site
-          wp eval-file "$GITHUB_WORKSPACE/tests/identity-wordpress.php" --path=.test-site
+          php tests/identity-site.php
           wp core version --path=.test-site >> test-results/integration-${{ matrix.hpos }}.txt
           wp plugin get woocommerce --field=version --path=.test-site >> test-results/integration-${{ matrix.hpos }}.txt
+          wp plugin deactivate forus-woocommerce woocommerce --path=.test-site
+          php tests/identity-site.php
       - uses: actions/upload-artifact@v4
         if: always()
         with:
