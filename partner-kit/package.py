@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 dist.mkdir(exist_ok=True)
 for name, directory, files in [
-    ("forus-rebate-preview", "forus-rebate-preview", ["forus-rebate-preview.php", "README.md"]),
+    ("forus-rebate-preview", "forus-rebate-preview", ["forus-rebate-preview.php", "customer-cashback.php", "README.md"]),
     ("forus-partner-rebate-kit", "partner-kit", ["README.md", "openapi.json", "smoke.mjs"]),
 ]:
     target = dist / (name + ".zip")

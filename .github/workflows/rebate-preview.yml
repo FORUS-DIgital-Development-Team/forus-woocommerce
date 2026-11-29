@@ -4,6 +4,7 @@ on:
     paths:
       - 'forus-rebate-preview/**'
       - 'tests/rebate-preview.php'
+      - 'tests/customer-cashback.php'
       - '.github/workflows/rebate-preview.yml'
       - 'partner-kit/**'
 permissions:
@@ -45,6 +46,8 @@ jobs:
         run: |
           wp plugin install woocommerce --activate --path=site
           wp eval-file "$PWD/tests/rebate-preview.php" --user=testadmin --path=site
+          WP_ENVIRONMENT_TYPE=production wp eval-file "$PWD/tests/customer-cashback.php" --user=testadmin --path=site
+          WP_ENVIRONMENT_TYPE=staging wp eval-file "$PWD/tests/customer-cashback.php" --user=testadmin --path=site
           wp core version --path=site
           wp plugin get woocommerce --field=version --path=site
       - uses: actions/upload-artifact@v4
