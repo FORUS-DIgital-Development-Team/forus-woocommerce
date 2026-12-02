@@ -74,6 +74,8 @@ jobs:
           wp config create --path=.test-site --dbname=wordpress --dbuser=root --dbpass=disposable_test_password --dbhost=127.0.0.1:3306
           wp core install --path=.test-site --url=http://localhost:8080 --title=FORUS-test --admin_user=testadmin --admin_password=disposable_admin_password --admin_email=test@example.test --skip-email
           wp plugin install woocommerce --activate --path=.test-site
+          source deploy/merchant-site/woocommerce-ready.sh
+          verify_woocommerce_ready wp --path=.test-site
           ln -s "$GITHUB_WORKSPACE" .test-site/wp-content/plugins/forus-woocommerce
           wp plugin activate forus-woocommerce --path=.test-site
           wp option update woocommerce_custom_orders_table_enabled '${{ matrix.hpos }}' --path=.test-site

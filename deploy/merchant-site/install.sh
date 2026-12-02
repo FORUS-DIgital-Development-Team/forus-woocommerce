@@ -62,6 +62,8 @@ if ! wp plugin is-installed woocommerce; then
 else
   wp plugin activate woocommerce
 fi
+source ./woocommerce-ready.sh
+verify_woocommerce_ready wp
 if ! wp plugin is-installed forus-woocommerce; then
   wp plugin install /package/forus-woocommerce-v1.1.0.zip --activate
 else
