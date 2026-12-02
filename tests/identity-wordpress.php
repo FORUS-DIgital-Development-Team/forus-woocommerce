@@ -30,7 +30,7 @@ $provider = static function ( $pre, $args, $target ) use ( $claims, $q, $token, 
 };
 $user = null; $redirect = static function ( $location ) { throw new RuntimeException( 'return-to-site ' . $location ); };
 add_action( 'openid-connect-generic-user-logged-in', static function ( $u ) use ( &$user ) { $user = $u; } );
-add_filter( 'pre_http_request', $provider, 1, 3 ); add_filter( 'wp_redirect', $redirect );
+add_filter( 'pre_http_request', $provider, 1, 3 ); add_filter( 'wp_redirect', $redirect, -100 );
 $_GET = array( 'code' => 'synthetic-code', 'state' => $q['state'] ); $_REQUEST = $_GET;
 try {
 	try { OpenID_Connect_Generic::instance()->client_wrapper->authentication_request_callback(); } catch ( RuntimeException $e ) { if ( ! str_starts_with( $e->getMessage(), 'return-to-site ' ) || ! $user ) { throw $e; } }
@@ -39,6 +39,6 @@ if ( ! $user || $user->user_email !== $claims['email'] || $user->roles !== array
 	echo "PASS FORUS sign-in widget, signed OIDC callback, PKCE and least-privilege WordPress account.\n";
 } finally {
 	delete_transient( $jwks_cache );
-	remove_filter( 'pre_http_request', $provider, 1 ); remove_filter( 'wp_redirect', $redirect );
+	remove_filter( 'pre_http_request', $provider, 1 ); remove_filter( 'wp_redirect', $redirect, -100 );
 	if ( $user && $user->user_email === $claims['email'] ) { require_once ABSPATH.'wp-admin/includes/user.php'; wp_delete_user( $user->ID ); }
 }
