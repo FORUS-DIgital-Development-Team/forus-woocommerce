@@ -1,3 +1,30 @@
+## Refund recovery and Open Pay inspection candidate — 2 December 2026
+
+Live payments remain disabled. The user has sent the CloudGate follow-up; the
+Ecentric email remains unsent. Provider payment/refund acceptance is still blocked
+by the unresolved Open Pay 302/frame error and the pending Ecentric certificate
+and callback work. No invoice creation is retried to work around the 302.
+
+This candidate fixes recovery after a local refund and its operation tag commit
+but before the parent order checkpoint saves. Authenticated provider evidence is
+still required. Recovery recognizes exactly one matching local refund, verifies
+its order, currency, amount, accounting-only flag and cumulative total, then saves
+the existing refund ID in the checkpoint. It creates no second refund. Missing
+tags, duplicate matches or inconsistent accounting continue to require review.
+An earlier crash before the tag commits remains deliberately unresolved.
+
+The separate eZAR candidate gains internal read-only inspection of an invoice ID
+already held in a valid reservation. There is no public route, scheduler or
+runtime credential deployment. It never writes payment status or accounting,
+never creates a missing invoice, and treats even a matching `paid` label as
+unverified until the provider settlement contract is established.
+
+Regression coverage includes fault injection at the refund tag save, partial and
+full refund recovery, conflicting local records, malformed Open Pay evidence,
+HTTP 302 and frame-style HTTP 400 failures, and binding changes during GET. Real
+WooCommerce fault injection runs in both HPOS and legacy-order-storage CI jobs
+with a synthetic provider. These checks do not establish provider acceptance.
+
 ## Sandbox refund candidate — 17 November 2026
 
 The persistent demo is deployed at https://shop.forus.digital, with its gateway paused after Ecentric returned the browser to an old WOW URL. Live payment support remains unconditionally disabled. The current candidate adds a real sandbox refund transport behind the separate `FORUS_WC_ENABLE_TEST_REFUNDS` opt-in and matching authenticated backend capability. Neither refund enablement nor provider acceptance is claimed.

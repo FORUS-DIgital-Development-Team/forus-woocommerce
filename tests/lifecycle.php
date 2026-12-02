@@ -113,4 +113,50 @@ try {
 	$recovery_order->delete( true );
 }
 
+// Interrupt the actual Woo refund save, after its tag commits but before the parent checkpoint.
+foreach ( array( '25.00', '100.00' ) as $interrupted_amount ) {
+	$recovery_order = wc_create_order();
+	$crash = static function ( $refund ) {
+		if ( $refund->get_meta( '_forus_refund_key' ) ) {
+			throw new RuntimeException( 'Injected termination after refund tag save' );
+		}
+	};
+	try {
+		$recovery_order->set_currency( 'ZAR' ); $recovery_order->set_payment_method( 'forus' );
+		$recovery_order->set_total( '100.00' ); $recovery_order->save();
+		$id = $recovery_order->get_id();
+		$adapter = new FORUS_Integration_Adapter();
+		$service = new FORUS_Service( $adapter, new FORUS_Store(), $config );
+		forus_integration_assert( ! is_wp_error( $service->create( $id ) ), 'Interrupted refund fixture session created' );
+		$adapter->payment_state = 'completed'; $service->reconcile( $id );
+		$adapter->lose_refund_response = true;
+		forus_integration_assert( is_wp_error( $service->refund( $id, $interrupted_amount, 'Interrupted bookkeeping' ) ), 'Interrupted refund has durable operation' );
+		$interrupted = false;
+		add_action( 'woocommerce_after_order_refund_object_save', $crash );
+		try {
+			$service->reconcile_refund( $id );
+		} catch ( RuntimeException $error ) {
+			$interrupted = 'Injected termination after refund tag save' === $error->getMessage();
+		} finally {
+			remove_action( 'woocommerce_after_order_refund_object_save', $crash );
+		}
+		$persisted = wc_get_order( $id );
+		forus_integration_assert( $interrupted && 'reconcile' === $persisted->get_meta( '_forus_refund_operation' )['local_handling'], 'Termination leaves parent accounting checkpoint unfinished' );
+		$refunds = $persisted->get_refunds();
+		forus_integration_assert( 1 === count( $refunds ) && $refunds[0]->get_meta( '_forus_refund_key' ) === $persisted->get_meta( '_forus_refund_operation' )['key'], 'Tagged refund is committed before termination' );
+		$restarted = new FORUS_Service( $adapter, new FORUS_Store(), $config );
+		forus_integration_assert( true === $restarted->reconcile( $id ), 'Fresh worker recovers committed refund without reissuing it' );
+		$persisted = wc_get_order( $id );
+		$operation = $persisted->get_meta( '_forus_refund_operation' );
+		forus_integration_assert( 'accounted' === $operation['local_handling'] && $refunds[0]->get_id() === $operation['local_refund_id'], 'Recovered checkpoint references original refund ID' );
+		forus_integration_assert( true === $restarted->reconcile_refund( $id ) && 1 === $adapter->refunds
+			&& 1 === count( wc_get_order( $id )->get_refunds() ) && (float) $interrupted_amount === (float) wc_get_order( $id )->get_total_refunded(), 'Repeated recovery preserves exact accounting and one remote refund' );
+	} finally {
+		remove_action( 'woocommerce_after_order_refund_object_save', $crash );
+		as_unschedule_all_actions( 'forus_reconcile_order', array( $recovery_order->get_id() ), 'forus' );
+		foreach ( wc_get_order( $recovery_order->get_id() )->get_refunds() as $refund ) { $refund->delete( true ); }
+		$recovery_order->delete( true );
+	}
+}
+
 require __DIR__ . '/merchant-wordpress.php';
