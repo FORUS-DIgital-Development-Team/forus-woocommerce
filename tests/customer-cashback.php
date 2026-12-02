@@ -53,6 +53,8 @@ verify_cashback( 'MHX' !== get_user_option( CHOICE, $actor ), 'invalid preferenc
 $_POST['forus_cashback_nonce'] = wp_create_nonce( 'forus_cashback_choice' );
 do_action( 'woocommerce_save_account_details', $actor );
 $mhx = $new_order(); do_action( 'woocommerce_store_api_checkout_order_processed', $mhx );
+do_action( 'woocommerce_store_api_checkout_order_processed', wc_get_order( $rand->get_id() ) );
+verify_cashback( 'ZAR' === wc_get_order( $rand->get_id() )->get_meta( INTENT )['choice'], 'retry keeps the original order choice after an account preference change' );
 verify_cashback( 'MHX' === $mhx->get_meta( INTENT )['choice'] && 'ZAR' === $rand->get_meta( INTENT )['choice'], 'Blocks snapshots MHX and earlier order keeps ZAR' );
 Forus\RebatePreview\record_cashback( $mhx->get_id() );
 verify_cashback( 0 === $calls, 'unpaid order has no calculation' );
