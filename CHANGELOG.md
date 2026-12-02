@@ -4,6 +4,10 @@
 
 ### Security and integrity
 
+- Recover interrupted asynchronous refund bookkeeping from one exactly matching
+  tagged local refund; ambiguous accounting still requires review.
+- Add internal sandbox Open Pay invoice inspection without payment-state changes,
+  invoice retries or runtime credential deployment. Keep live acceptance locked.
 - Consolidate remote and local implementations; remove the hypothetical legacy API harness.
 - Parse the source-verified ISO signed timestamp and string metadata; reject stale/future events.
 

@@ -46,6 +46,11 @@ not used to create a replacement for the merchant's existing eZAR wallet.
 - Evidence checks for invoice, destination, token, description and amount. They
   never mark an order paid: final provider status/settlement semantics are not yet
   verified. No unverified callback endpoint is exposed.
+- Internal `inspect(order_id)` reads only an invoice ID already saved in a matching
+  reservation. It performs one sandbox GET, rechecks the local binding after I/O,
+  and returns a sanitized assessment without writing orders or reservations.
+  An unknown outcome without an invoice ID performs no provider request. Neither
+  inspection nor an invoice's undocumented `paid` label enables settlement.
 - No private provider keys deployed to WordPress; existing simulated eZAR and WOW
   checkouts and historical unpaid orders are preserved.
 
@@ -77,8 +82,11 @@ The creation was not repeated. Its durable journal is retained for provider
 reconciliation because an error response does not prove no invoice was created.
 No payment, callback or provider refund has passed. Regression tests reproduce
 the 302 response and verify that another worker cannot submit a second invoice.
-The exact incident and required provider changes are prepared in an unsent local
-brief; provider workflow credentials and shared WOW secrets were not changed.
+The user sent the follow-up to Niel on 2 December 2026. Authenticated Open Pay
+reads still returned 302 in that day's investigation; the payment frame returned
+HTTP 400 with a JSONDecodeError. The root cause remains unverified. Provider
+workflow credentials and shared WOW secrets were not changed. The separate
+Ecentric email remains unsent.
 
 ## Remaining release gates
 
@@ -102,6 +110,9 @@ brief; provider workflow credentials and shared WOW secrets were not changed.
 `php test-openpay.php` runs network-free adversarial contract-safety checks.
 `php test-invoice-attempt.php` exercises overlapping requests, lost responses,
 failed writes, changed destinations/amounts and rejection of demo orders.
+`php test-invoice-inspection.php` also checks redirect/frame failures, malformed
+and mismatched evidence, changed bindings during reads, and zero accounting or
+reservation writes. All transport in these tests is synthetic.
 `wp eval-file verify-invoice-attempt.php` checks a disposable unpaid HPOS order
 against two real database connections, including a conflicting insert, using
 synthetic transport only. Its `finally` block removes only that test's order and

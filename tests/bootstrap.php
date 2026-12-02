@@ -24,7 +24,9 @@ function wc_create_refund( $args ) {
 	$order->refunded = (string) ( (float) $order->refunded + $args['amount'] );
 	$order->remaining = (string) ( (float) $order->total - (float) $order->refunded );
 	$GLOBALS['local_refund_calls'] = ( $GLOBALS['local_refund_calls'] ?? 0 ) + 1;
-	return new TestOrder();
+	$refund = new TestRefund( $args['order_id'], (string) $args['amount'], $order->get_currency() );
+	$order->refund_records[] = $refund;
+	return $refund;
 }
 function wp_remote_retrieve_response_code( $response ) { return $response['response']['code']; }
 function wp_remote_retrieve_body( $response ) { return $response['body']; }
@@ -49,6 +51,7 @@ class TestOrder {
 	public string $remaining = '100.00';
 	public int $paid_calls = 0;
 	public array $notes = array();
+	public array $refund_records = array();
 	public function get_id() { return 42; }
 	public function get_payment_method() { return $this->method; }
 	public function get_status() { return $this->status; }
@@ -64,6 +67,27 @@ class TestOrder {
 	public function add_order_note( $note ) { $this->notes[] = $note; }
 	public function get_remaining_refund_amount() { return $this->remaining; }
 	public function get_total_refunded() { return $this->refunded; }
+	public function get_refunds() { return $this->refund_records; }
+}
+
+class TestRefund extends TestOrder {
+	public int $parent_id;
+	public string $amount;
+	public bool $refunded_payment = false;
+	public function __construct( int $parent, string $amount, string $currency ) { $this->parent_id = $parent; $this->amount = $amount; $this->currency = $currency; }
+	public function get_id() { return 900; }
+	public function get_parent_id() { return $this->parent_id; }
+	public function get_type() { return 'shop_order_refund'; }
+	public function get_amount() { return $this->amount; }
+	public function get_refunded_payment() { return $this->refunded_payment; }
+	public function save() {
+		if ( $this->get_meta( '_forus_refund_key' ) && isset( $GLOBALS['refund_after_tag_hook'] ) ) {
+			$hook = $GLOBALS['refund_after_tag_hook'];
+			unset( $GLOBALS['refund_after_tag_hook'] );
+			$hook();
+		}
+		return $this->get_id();
+	}
 }
 
 class TestStore extends FORUS_Store {
