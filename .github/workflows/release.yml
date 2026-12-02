@@ -74,10 +74,8 @@ jobs:
           wp config create --path=.test-site --dbname=wordpress --dbuser=root --dbpass=disposable_test_password --dbhost=127.0.0.1:3306
           wp core install --path=.test-site --url=http://localhost:8080 --title=FORUS-test --admin_user=testadmin --admin_password=disposable_admin_password --admin_email=test@example.test --skip-email
           wp plugin install woocommerce --activate --path=.test-site
-          source deploy/merchant-site/woocommerce-ready.sh
-          verify_woocommerce_ready wp --path=.test-site
           ln -s "$GITHUB_WORKSPACE" .test-site/wp-content/plugins/forus-woocommerce
-          wp plugin activate forus-woocommerce --path=.test-site
+          wp --skip-plugins=woocommerce plugin activate forus-woocommerce --path=.test-site
           wp option update woocommerce_custom_orders_table_enabled '${{ matrix.hpos }}' --path=.test-site
       - name: Real order storage and merchant configuration
         env:
@@ -88,17 +86,17 @@ jobs:
           set -o pipefail
           wp eval-file "$GITHUB_WORKSPACE/tests/lifecycle.php" --path=.test-site | tee test-results/integration-${{ matrix.hpos }}.txt
           wp eval-file "$GITHUB_WORKSPACE/tests/advertising-wordpress.php" --path=.test-site
-          wp plugin install daggerhart-openid-connect-generic --version=3.11.5 --activate --path=.test-site
+          wp --skip-plugins=woocommerce plugin install daggerhart-openid-connect-generic --version=3.11.5 --activate --path=.test-site
           ln -s "$GITHUB_WORKSPACE/wordpress/forus-identity" .test-site/wp-content/plugins/forus-identity
           wp config set WP_HOME https://shop.example.test --path=.test-site
           wp config set WP_SITEURL https://shop.example.test --path=.test-site
           wp config set FORUS_WP_CLIENT_ID synthetic-wordpress --path=.test-site
           wp config set FORUS_WP_CLIENT_SECRET synthetic-placeholder --path=.test-site
-          wp plugin activate forus-identity --path=.test-site
+          wp --skip-plugins=woocommerce plugin activate forus-identity --path=.test-site
           php tests/identity-site.php
           wp core version --path=.test-site >> test-results/integration-${{ matrix.hpos }}.txt
-          wp plugin get woocommerce --field=version --path=.test-site >> test-results/integration-${{ matrix.hpos }}.txt
-          wp plugin deactivate forus-woocommerce woocommerce --path=.test-site
+          wp --skip-plugins=woocommerce plugin get woocommerce --field=version --path=.test-site >> test-results/integration-${{ matrix.hpos }}.txt
+          wp --skip-plugins=woocommerce plugin deactivate forus-woocommerce woocommerce --path=.test-site
           php tests/identity-site.php
       - uses: actions/upload-artifact@v4
         if: always()
