@@ -8,6 +8,8 @@ function forus_ads_expect( $ok, $message ) {
 $key = bin2hex( random_bytes( 32 ) );
 $old = get_option( 'forus_ads_store_key', false );
 update_option( 'forus_ads_store_key', $key );
+WC_Install::create_pages();
+forus_ads_expect( wc_get_page_id( 'checkout' ) > 0, 'Disposable shop has a configured checkout page' );
 wc_load_cart();
 $products = array();
 $order = null;
@@ -31,13 +33,16 @@ try {
 	};
 	add_filter( 'woocommerce_available_payment_gateways', $available, 5 );
 	$redirect = static function ( $location ) { throw new RuntimeException( 'redirect ' . $location ); };
-	add_filter( 'wp_redirect', $redirect );
+	add_filter( 'wp_redirect', $redirect, -100 );
 	try {
 		for ( $i = 0; $i < 2; ++$i ) {
+			$destination = '';
 			try { FORUS_Advertised_Products::checkout(); }
-			catch ( RuntimeException $e ) { forus_ads_expect( 'redirect ' . wc_get_checkout_url() === $e->getMessage(), 'Ad click lands on merchant checkout' ); }
+			catch ( RuntimeException $e ) { $destination = $e->getMessage(); }
+			forus_ads_expect( 'redirect ' . wc_get_checkout_url() === $destination,
+				'Ad click lands on merchant checkout (expected ' . wc_get_checkout_url() . ', observed ' . $destination . ')' );
 		}
-	} finally { remove_filter( 'wp_redirect', $redirect ); remove_filter( 'woocommerce_available_payment_gateways', $available, 5 ); }
+	} finally { remove_filter( 'wp_redirect', $redirect, -100 ); remove_filter( 'woocommerce_available_payment_gateways', $available, 5 ); }
 	forus_ads_expect( 2 === WC()->cart->get_cart_contents_count() && 'forus' === WC()->session->get( 'chosen_payment_method' ), 'Retry preserves existing cart and adds the advertised product once' );
 	forus_ads_expect( array( 'forus' ) === array_keys( FORUS_Advertised_Products::gateways( array( 'forus' => true, 'cod' => true ) ) ), 'Advertised checkout offers FORUS payment' );
 	$order = wc_create_order(); $order->set_payment_method( 'forus' );
@@ -72,11 +77,11 @@ try {
 	wp_set_object_terms( $variable->get_id(), 'forus-advertise', 'product_tag' );
 	$_GET['forus_product'] = (string) $variable->get_id();
 	add_filter( 'woocommerce_available_payment_gateways', $available, 5 );
-	add_filter( 'wp_redirect', $redirect );
+	add_filter( 'wp_redirect', $redirect, -100 );
 	try {
 		try { FORUS_Advertised_Products::checkout(); }
 		catch ( RuntimeException $e ) { forus_ads_expect( 'redirect ' . get_permalink( $variable->get_id() ) === $e->getMessage(), 'Variable product opens the merchant selection page' ); }
-	} finally { remove_filter( 'wp_redirect', $redirect ); remove_filter( 'woocommerce_available_payment_gateways', $available, 5 ); }
+	} finally { remove_filter( 'wp_redirect', $redirect, -100 ); remove_filter( 'woocommerce_available_payment_gateways', $available, 5 ); }
 	$cart_key = WC()->cart->add_to_cart( $variable->get_id(), 1, $medium->get_id(), array( 'attribute_size' => 'M' ) );
 	$chosen = $cart_key ? WC()->cart->get_cart_item( $cart_key ) : array();
 	forus_ads_expect( ( $chosen['forus_ad_click'] ?? '' ) === $_GET['forus_click'] && wc_get_checkout_url() === FORUS_Advertised_Products::choice_redirect( '', $variable ), 'The chosen variation carries the click to merchant checkout' );

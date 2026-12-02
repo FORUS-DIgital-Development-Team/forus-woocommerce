@@ -57,20 +57,20 @@ if ! wp core is-installed; then
     'wp core install --allow-root --url="$SITE_URL" --title="FORUS Merchant Demo" --admin_user=forus-admin --admin_email="$ADMIN_EMAIL" --skip-email --admin_password="$(cat /run/secrets/admin_password)"'
   chown -R 33:33 state/wordpress
 fi
-if ! wp plugin is-installed woocommerce; then
+if ! wp --skip-plugins=woocommerce plugin is-installed woocommerce; then
   wp plugin install woocommerce --activate
 else
   wp plugin activate woocommerce
 fi
-if ! wp plugin is-installed forus-woocommerce; then
-  wp plugin install /package/forus-woocommerce-v1.1.0.zip --activate
+if ! wp --skip-plugins=woocommerce plugin is-installed forus-woocommerce; then
+  wp --skip-plugins=woocommerce plugin install /package/forus-woocommerce-v1.1.0.zip --activate
 else
   echo 'Existing FORUS package retained; upgrades require backup and explicit version selection.'
-  wp plugin activate forus-woocommerce
+  wp --skip-plugins=woocommerce plugin activate forus-woocommerce
 fi
 wp eval-file /configure.php
 wp core version > installed-versions.txt
-wp plugin list --format=json >> installed-versions.txt
+wp --skip-plugins=woocommerce plugin list --format=json >> installed-versions.txt
 cp images.env installed-images.env
 dc up -d caddy
 echo "Site installed at $SITE_URL; DNS and HTTPS must pass the separate smoke check."
