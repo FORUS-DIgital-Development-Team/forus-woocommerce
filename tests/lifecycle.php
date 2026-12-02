@@ -118,7 +118,8 @@ foreach ( array( '25.00', '100.00' ) as $interrupted_amount ) {
 	$recovery_order = wc_create_order();
 	$crash = static function ( $refund ) {
 		if ( $refund->get_meta( '_forus_refund_key' ) ) {
-			throw new RuntimeException( 'Injected termination after refund tag save' );
+			// WooCommerce catches Exception from save hooks. Error models abrupt worker termination.
+			throw new Error( 'Injected termination after refund tag save' );
 		}
 	};
 	try {
@@ -135,7 +136,7 @@ foreach ( array( '25.00', '100.00' ) as $interrupted_amount ) {
 		add_action( 'woocommerce_after_order_refund_object_save', $crash );
 		try {
 			$service->reconcile_refund( $id );
-		} catch ( RuntimeException $error ) {
+		} catch ( Error $error ) {
 			$interrupted = 'Injected termination after refund tag save' === $error->getMessage();
 		} finally {
 			remove_action( 'woocommerce_after_order_refund_object_save', $crash );
