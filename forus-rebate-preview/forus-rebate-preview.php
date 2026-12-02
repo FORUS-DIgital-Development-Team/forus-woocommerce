@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FORUS Sandbox Rebate Preview
  * Description: Preview a FORUS rebate and publish a labelled example on WordPress or a WooCommerce product.
- * Version: 0.2.0
+ * Version: 0.2.1
  * Requires at least: 6.0
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later

@@ -56,6 +56,10 @@ function capture_cashback( $order ): void {
 	$id = get_current_user_id();
 	$ref = customer_ref( $id );
 	if ( '' === $ref ) { return; }
+	$existing = $order->get_meta( INTENT );
+	if ( is_array( $existing ) && $id === ( $existing['user'] ?? null ) && $ref === ( $existing['participant'] ?? null ) ) {
+		return;
+	}
 	$order->update_meta_data( INTENT, array( 'user' => $id, 'participant' => $ref, 'programme' => programme(),
 		'choice' => 'MHX' === get_user_option( CHOICE, $id ) ? 'MHX' : 'ZAR', 'units_per_cent' => FIXTURE_UNITS_PER_CENT ) );
 	$order->save_meta_data();
