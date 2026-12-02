@@ -8,6 +8,8 @@ function forus_ads_expect( $ok, $message ) {
 $key = bin2hex( random_bytes( 32 ) );
 $old = get_option( 'forus_ads_store_key', false );
 update_option( 'forus_ads_store_key', $key );
+WC_Install::create_pages();
+forus_ads_expect( wc_get_page_id( 'checkout' ) > 0, 'Disposable shop has a configured checkout page' );
 wc_load_cart();
 $products = array();
 $order = null;
@@ -34,8 +36,11 @@ try {
 	add_filter( 'wp_redirect', $redirect );
 	try {
 		for ( $i = 0; $i < 2; ++$i ) {
+			$destination = '';
 			try { FORUS_Advertised_Products::checkout(); }
-			catch ( RuntimeException $e ) { forus_ads_expect( 'redirect ' . wc_get_checkout_url() === $e->getMessage(), 'Ad click lands on merchant checkout' ); }
+			catch ( RuntimeException $e ) { $destination = $e->getMessage(); }
+			forus_ads_expect( 'redirect ' . wc_get_checkout_url() === $destination,
+				'Ad click lands on merchant checkout (expected ' . wc_get_checkout_url() . ', observed ' . $destination . ')' );
 		}
 	} finally { remove_filter( 'wp_redirect', $redirect ); remove_filter( 'woocommerce_available_payment_gateways', $available, 5 ); }
 	forus_ads_expect( 2 === WC()->cart->get_cart_contents_count() && 'forus' === WC()->session->get( 'chosen_payment_method' ), 'Retry preserves existing cart and adds the advertised product once' );
