@@ -1,0 +1,72 @@
+{
+  "realm": "forus",
+  "enabled": true,
+  "displayName": "FORUS Staging · Shop sign-in",
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "oauth2DeviceCodeLifespan": 120,
+  "clients": [
+    {
+      "clientId": "forus-shop-pilot-mobile",
+      "name": "FORUS Staging app",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "forusconnectstaging://oauth/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "roles"
+      ]
+    },
+    {
+      "clientId": "forus-shop-pilot-wordpress",
+      "name": "FORUS Pilot Shop",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "PILOTCLIENTSECRET",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "PILOTSHOPORIGIN/wp-admin/admin-ajax.php?action=openid-connect-authorize"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "roles"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "61a076e7-d7c8-4e3f-ad5b-06c21ef0edfa",
+      "username": "pilot-shopper",
+      "firstName": "FORUS",
+      "lastName": "Test Shopper",
+      "email": "pilot-shopper@example.test",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "PILOTPASSWORD",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}
