@@ -117,7 +117,7 @@ jobs:
           path: |
             dist/forus-woocommerce-v1.1.0.zip
             dist/forus-woocommerce-v1.1.0.zip.sha256
-            dist/forus-identity-0.1.0.zip
+            dist/forus-identity-0.2.0.zip
             docs/RELEASE-READINESS.md
             CHANGELOG.md
           retention-days: 30

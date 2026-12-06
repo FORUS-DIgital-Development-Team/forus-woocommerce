@@ -1,0 +1,49 @@
+.forus-shop-signin {
+  --forus-ink: #19284c;
+  --forus-line: #ced8e6;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  color: var(--forus-ink);
+  background: #f0f4fa;
+  border: 1px solid var(--forus-line);
+  border-radius: 1rem;
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.forus-merchant, .forus-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: .65rem;
+  padding: clamp(.9rem, 3vw, 2rem);
+  min-width: 0;
+}
+.forus-merchant-logo { max-inline-size: 7rem; max-block-size: 4rem; object-fit: contain; width: auto; height: auto; }
+.forus-merchant-name, .forus-choices > strong { font-size: 1.2em; line-height: 1.25; }
+.forus-merchant-domain { color: #465671; font-size: .94em; }
+.forus-choices { background: white; border-radius: inherit; }
+.forus-choices [hidden], .forus-choices [data-qr]:empty, .forus-choices [role=status]:empty { display: none; }
+.forus-choices button, .forus-choices a {
+  font: inherit; line-height: 1.3; font-weight: 600; cursor: pointer;
+  min-height: 44px; box-sizing: border-box; padding: .62em 1em;
+  border: 1px solid var(--forus-ink); border-radius: .6rem;
+  background: var(--forus-ink); color: white; text-align: center; text-decoration: none;
+}
+.forus-choices [data-password], .forus-choices [data-cancel] { background: white; color: var(--forus-ink); }
+.forus-choices :focus-visible { outline: 3px solid #2575be; outline-offset: 3px; }
+.forus-choices [data-start]:disabled { display: none; }
+.forus-choices [role=status] { font-size: .96em; line-height: 1.45; margin: 0; }
+.forus-choices [data-qr] { background: white; max-width: 100%; }
+.forus-choices img { display: block; height: auto; }
+.forus-review { margin: 0; padding: 1rem; font: 1rem/1.5 system-ui, sans-serif; background: #f0f4fa; }
+.forus-review main { max-width: 48rem; margin: 8vh auto; }
+.forus-review h1 { font-size: 1.35em; margin: 0; }
+@media (max-width: 42rem) {
+  .forus-shop-signin { grid-template-columns: minmax(0, 1fr); }
+  .forus-choices > strong { order: -2; }
+  .forus-choices [data-password] { order: -1; background: var(--forus-ink); color: white; }
+  .forus-choices [data-start] { background: white; color: var(--forus-ink); }
+}
+

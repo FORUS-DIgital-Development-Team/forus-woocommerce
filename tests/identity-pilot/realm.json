@@ -1,0 +1,64 @@
+{
+  "realm": "forus",
+  "enabled": true,
+  "displayName": "FORUS Identity staging",
+  "sslRequired": "all",
+  "oauth2DeviceCodeLifespan": 120,
+  "oauth2DevicePollingInterval": 2,
+  "clients": [
+    {
+      "clientId": "pilot-shop",
+      "name": "FORUS Pilot Shop (shop.test)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "CLIENTSECRET",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "https://shop.test/wp-admin/admin-ajax.php?action=openid-connect-authorize"
+      ],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true",
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "roles"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "desktop",
+      "email": "desktop@example.test",
+      "firstName": "Pilot",
+      "lastName": "desktop",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "SHOPPERPASSWORD",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "mobile",
+      "email": "mobile@example.test",
+      "firstName": "Pilot",
+      "lastName": "mobile",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "SHOPPERPASSWORD",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}
