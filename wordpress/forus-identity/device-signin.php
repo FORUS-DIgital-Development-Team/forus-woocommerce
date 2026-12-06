@@ -60,7 +60,7 @@ final class FORUS_Device_Signin {
 		$description = get_bloginfo( 'description', 'display' );
 		$logo = (int) get_theme_mod( 'custom_logo' );
 		wp_enqueue_script( 'forus-qr-generator', plugins_url( 'qr-generator.js', __FILE__ ), array(), '1.4.4', true );
-		wp_enqueue_script( 'forus-qr-login', plugins_url( 'device-signin.js', __FILE__ ), array( 'forus-qr-generator' ), '0.2.1', true );
+		wp_enqueue_script( 'forus-qr-login', plugins_url( 'device-signin.js', __FILE__ ), array( 'forus-qr-generator' ), '0.2.2', true );
 		ob_start(); ?>
 		<section class="forus-shop-signin" aria-label="Sign in with FORUS" data-endpoint="<?php echo esc_url( $endpoint ); ?>" data-page="<?php echo esc_attr( $page ); ?>">
 			<div class="forus-merchant">

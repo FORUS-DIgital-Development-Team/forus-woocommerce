@@ -76,7 +76,11 @@
         img.style.maxWidth = '100%';
         qr.replaceChildren(img);
         if (data.app) {
-          openApp.href = data.url;
+          const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          openApp.href = ios
+            ? 'forusconnectstaging://shop-sign-in?request=' + encodeURIComponent(data.id)
+            : data.url;
           openApp.hidden = false;
         }
         status.textContent = (data.app ? 'Scan in FORUS Staging. ' : 'Scan with your phone. ') +
