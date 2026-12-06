@@ -8,8 +8,9 @@ net="forus-pilot-${RANDOM}-$$"
 shop="$net-shop"
 idp="$net-idp"
 db="$net-db"
+native="$net-native"
 cleanup() {
-  docker rm -fv "$shop" "$idp" "$db" >/dev/null 2>&1 || true
+  docker rm -fv "$shop" "$idp" "$db" "$native" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$run"
 }
@@ -22,7 +23,7 @@ browserimage=mcr.microsoft.com/playwright:v1.65.2-noble
 pids=()
 for image in "$wpimage" "$kcimage" "$dbimage" "$browserimage"; do docker pull "$image" > /dev/null & pids+=($!); done
 for pid in "${pids[@]}"; do wait "$pid"; done
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$run/key.pem" -out "$run/cert.pem" -subj /CN=shop.test -addext 'subjectAltName=DNS:shop.test,DNS:identity.test' >/dev/null 2>&1
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$run/key.pem" -out "$run/cert.pem" -subj /CN=shop.test -addext 'subjectAltName=DNS:shop.test,DNS:identity.test,DNS:pilot.test' >/dev/null 2>&1
 secret=$(openssl rand -hex 32)
 pw=$(openssl rand -hex 16)
 dbpass=$(openssl rand -hex 16)
@@ -53,13 +54,36 @@ wp eval-file /tmp/seed.php
 product=$(wp post list --post_type=product --field=ID | head -1)
 checkout=$(wp eval 'echo wc_get_checkout_url();')
 printf 'Testing checkout %s, product %s\n' "$checkout" "$product"
+member_token=
+if [[ -n "${APP_PILOT_SERVICE:-}" ]]; then
+  shop_token=$(openssl rand -hex 32)
+  member_token=$(openssl rand -hex 32)
+  subject='61a076e7-d7c8-4e3f-ad5b-06c21ef0edfa'
+  docker create --name "$native" --network "$net" --network-alias pilot.test -e APP_ENV=staging \
+    -e FORUS_SHOP_SIGNIN_PILOT=1 -e FORUS_SHOP_PILOT_HOST=shop.test -e FORUS_SHOP_PILOT_SECRET="$shop_token" \
+    -e FORUS_SHOP_PILOT_ISSUER=https://identity.test:8443/realms/forus -e FORUS_SHOP_PILOT_SUBJECTS="$subject" \
+    -e SYNTHETIC_MEMBER="$member_token" -e PILOT_SUB="$subject" "$browserimage" \
+    bash -ec 'cd /tmp; npm install --silent --no-fund --no-audit express@5; node --experimental-strip-types native-fixture.mjs' >/dev/null
+  docker cp "$run/key.pem" "$native:/tmp/key.pem"
+  docker cp "$run/cert.pem" "$native:/tmp/cert.pem"
+  docker cp "$APP_PILOT_SERVICE" "$native:/tmp/shop-signin-pilot.ts"
+  docker cp "$here/native-fixture.mjs" "$native:/tmp/native-fixture.mjs"
+  docker start "$native" >/dev/null
+  wp config set FORUS_WP_APP_SIGNIN_ORIGIN 'https://pilot.test' --quiet
+  wp config set FORUS_WP_APP_SIGNIN_SECRET "$shop_token" --quiet
+  for i in {1..60}; do
+    docker exec "$shop" curl -fsS --cacert /etc/ssl/certs/ssl-cert-snakeoil.pem https://pilot.test/shop-sign-in >/dev/null 2>&1 && break
+    sleep 1
+  done
+  docker exec "$shop" curl -fsS --cacert /etc/ssl/certs/ssl-cert-snakeoil.pem https://pilot.test/shop-sign-in >/dev/null
+fi
 for i in {1..90}; do
   [[ $(docker inspect --format '{{.State.Running}}' "$idp") = true ]] || break
   docker exec "$shop" curl -fsS --cacert /etc/ssl/certs/ssl-cert-snakeoil.pem https://identity.test:8443/realms/forus/.well-known/openid-configuration >/dev/null 2>&1 && break
   sleep 1
 done
 docker exec "$shop" curl -fsS --cacert /etc/ssl/certs/ssl-cert-snakeoil.pem https://identity.test:8443/realms/forus/.well-known/openid-configuration >/dev/null || { docker logs --tail 25 "$idp"; exit 1; }
-runner=$(docker create --network "$net" --shm-size=1g -e PW="$pw" -e PRODUCT="$product" -e CHECKOUT="$checkout" "$browserimage" bash -ec 'cd /tmp; npm install --silent --no-audit --no-fund playwright@1.65.2 jsqr@1.4.0 pngjs@7; node pilot.cjs')
+runner=$(docker create --network "$net" --shm-size=1g -e PW="$pw" -e PRODUCT="$product" -e CHECKOUT="$checkout" -e SYNTHETIC_MEMBER="$member_token" "$browserimage" bash -ec 'cd /tmp; npm install --silent --no-audit --no-fund playwright@1.65.2 jsqr@1.4.0 pngjs@7; node pilot.cjs')
 docker cp "$here/browser.cjs" "$runner:/tmp/pilot.cjs"
 docker start -a "$runner" || true
 rc=$(docker inspect --format '{{.State.ExitCode}}' "$runner")

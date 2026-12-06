@@ -4,6 +4,7 @@
     const start = find('start'), cancel = find('cancel'), finish = find('finish');
     const status = panel.querySelector('[role="status"]'), qr = find('qr');
     const password = find('password');
+    const openApp = find('open-app');
     if (!window.crypto?.getRandomValues || typeof window.qrcode !== 'function') continue;
     let current;
     start.hidden = false;
@@ -29,6 +30,8 @@
       status.textContent = message;
       start.disabled = false;
       finish.hidden = cancel.hidden = true;
+      openApp.hidden = true;
+      openApp.removeAttribute('href');
     }
 
     async function poll(attempt) {
@@ -38,6 +41,7 @@
         if (current !== attempt) return;
         if (data.account) {
           qr.replaceChildren();
+          openApp.hidden = true;
           status.textContent = 'Approved for ' + data.account + '. Continue if this is your account.';
           finish.hidden = false;
           finish.focus();
@@ -71,7 +75,12 @@
         img.alt = 'Scan with your phone camera to sign in';
         img.style.maxWidth = '100%';
         qr.replaceChildren(img);
-        status.textContent = 'Scan with your phone. Match code ' + data.code + ' and approve only a sign-in you started here.';
+        if (data.app) {
+          openApp.href = data.url;
+          openApp.hidden = false;
+        }
+        status.textContent = (data.app ? 'Scan in FORUS Staging. ' : 'Scan with your phone. ') +
+          'Match code ' + data.code + ' and approve only a sign-in you started here.';
         cancel.hidden = false;
         attempt.expiry = setTimeout(() => {
           if (attempt === current) reset('This code has expired. Get a new code or use your password.');
@@ -104,7 +113,13 @@
       } catch (error) { reset(error.message); }
       finally { finish.disabled = false; }
     });
-    window.addEventListener('pagehide', () => reset(''));
+    // The browser may be suspended while the member approves in the app.
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && current?.id && finish.hidden) {
+        clearTimeout(current.timer);
+        void poll(current);
+      }
+    });
   }
 })();
 

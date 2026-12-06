@@ -1,7 +1,7 @@
 <?php
 // Trust the disposable realm's own certificate only on the pilot identity origin.
 add_filter( 'http_request_args', static function ( $args, $url ) {
-	if ( str_starts_with( $url, 'https://identity.test:8443/' ) ) {
+	if ( str_starts_with( $url, 'https://identity.test:8443/' ) || str_starts_with( $url, 'https://pilot.test/' ) ) {
 		$args['sslcertificates'] = '/etc/ssl/certs/ssl-cert-snakeoil.pem';
 	}
 	return $args;

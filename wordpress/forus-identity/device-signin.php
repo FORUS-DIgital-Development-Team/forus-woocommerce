@@ -4,6 +4,29 @@ defined( 'ABSPATH' ) || exit;
 final class FORUS_Device_Signin {
 	private const COOKIE = '__Host-forus-shop-login';
 
+	private static function app_origin(): string {
+		if ( 'staging' !== wp_get_environment_type() || ! defined( 'FORUS_WP_STAGING_ISSUER' ) ||
+			FORUS_Identity::ISSUER === FORUS_Identity::issuer() || defined( 'FORUS_WP_REQUIRED_ACR' ) || ! defined( 'FORUS_WP_APP_SIGNIN_ORIGIN' ) ||
+			! defined( 'FORUS_WP_APP_SIGNIN_SECRET' ) || ! preg_match( '/^[a-f0-9]{64}$/D', FORUS_WP_APP_SIGNIN_SECRET ) ) {
+			return '';
+		}
+		return preg_match( '~^https://[a-z0-9.-]+$~D', FORUS_WP_APP_SIGNIN_ORIGIN ) ? FORUS_WP_APP_SIGNIN_ORIGIN : '';
+	}
+
+	private static function app_request( string $action, string $id ): array {
+		$origin = self::app_origin();
+		if ( ! $origin ) { return array(); }
+		$response = wp_remote_post( $origin . '/api/shop-sign-in/pilot', array(
+			'timeout' => 8, 'redirection' => 0,
+			'headers' => array( 'Authorization' => 'Bearer ' . FORUS_WP_APP_SIGNIN_SECRET, 'Content-Type' => 'application/json' ),
+			'body' => wp_json_encode( array( 'action' => $action, 'request' => $id ) ),
+		) );
+		if ( is_wp_error( $response ) ) { return array(); }
+		$status = wp_remote_retrieve_response_code( $response );
+		if ( 410 === $status ) { return array( 'status' => 'expired' ); }
+		return 200 === $status ? ( json_decode( wp_remote_retrieve_body( $response ), true ) ?: array() ) : array();
+	}
+
 	public static function install(): void {
 		global $wpdb;
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -37,7 +60,7 @@ final class FORUS_Device_Signin {
 		$description = get_bloginfo( 'description', 'display' );
 		$logo = (int) get_theme_mod( 'custom_logo' );
 		wp_enqueue_script( 'forus-qr-generator', plugins_url( 'qr-generator.js', __FILE__ ), array(), '1.4.4', true );
-		wp_enqueue_script( 'forus-qr-login', plugins_url( 'device-signin.js', __FILE__ ), array( 'forus-qr-generator' ), '0.2.0', true );
+		wp_enqueue_script( 'forus-qr-login', plugins_url( 'device-signin.js', __FILE__ ), array( 'forus-qr-generator' ), '0.2.1', true );
 		ob_start(); ?>
 		<section class="forus-shop-signin" aria-label="Sign in with FORUS" data-endpoint="<?php echo esc_url( $endpoint ); ?>" data-page="<?php echo esc_attr( $page ); ?>">
 			<div class="forus-merchant">
@@ -47,7 +70,8 @@ final class FORUS_Device_Signin {
 				<span class="forus-merchant-domain"><?php echo esc_html( $domain ); ?></span>
 			</div>
 			<div class="forus-choices"><strong>Sign in with FORUS</strong>
-			<button type="button" data-start hidden>Scan a QR code</button>
+			<button type="button" data-start hidden><?php echo self::app_origin() ? 'Sign in with the FORUS app' : 'Scan a QR code'; ?></button>
+			<a data-open-app hidden>Open FORUS Staging</a>
 			<a data-password href="<?php echo esc_url( $password ); ?>">Use my FORUS password</a>
 			<div data-qr></div>
 			<p role="status" aria-live="polite"></p>
@@ -136,6 +160,7 @@ final class FORUS_Device_Signin {
 		self::cleanup();
 		self::limit_starts( 'site', 120 );
 		self::limit_starts( 'source|' . ( $_SERVER['REMOTE_ADDR'] ?? '' ), 15 );
+		if ( self::app_origin() ) { self::start_app( $owner, $page ); }
 		$verifier = bin2hex( random_bytes( 32 ) );
 		$challenge = rtrim( strtr( base64_encode( hash( 'sha256', $verifier, true ) ), '+/', '-_' ), '=' );
 		$grant = self::upstream( 'auth/device', array(
@@ -157,6 +182,22 @@ final class FORUS_Device_Signin {
 			'id' => $id, 'owner' => $owner, 'expires' => time() + $ttl, 'revision' => 0, 'payload' => self::pack( $state ),
 		) ) ) { self::stop(); }
 		wp_send_json( array( 'id' => $id, 'url' => add_query_arg( 'forus_scan', $id, home_url( '/' ) ), 'code' => $code, 'wait' => $interval, 'ttl' => $ttl ) );
+	}
+
+	private static function start_app( string $owner, int $page ): void {
+		global $wpdb;
+		$id = bin2hex( random_bytes( 32 ) );
+		$grant = self::app_request( 'start', $id );
+		$ttl = min( 120, (int) ( $grant['expiresAt'] ?? 0 ) - time() );
+		if ( $ttl < 1 || ! preg_match( '/^[0-9]{6}$/D', $grant['code'] ?? '' ) ||
+			! $wpdb->insert( $wpdb->prefix . 'forus_device_login', array(
+				'id' => $id, 'owner' => $owner, 'expires' => time() + $ttl, 'revision' => 0,
+				'payload' => self::pack( array( 'app' => true, 'page' => $page, 'next' => time() + 2 ) ),
+			) ) ) {
+			self::stop( 'The FORUS app cannot start sign-in right now. Use your FORUS password.', 503 );
+		}
+		$url = self::app_origin() . '/shop-sign-in?request=' . $id;
+		wp_send_json( array( 'id' => $id, 'url' => $url, 'app' => true, 'code' => $grant['code'], 'wait' => 2, 'ttl' => $ttl ) );
 	}
 
 	private static function review_on_phone(): void {
@@ -209,6 +250,7 @@ final class FORUS_Device_Signin {
 		$state = self::unpack( $row->payload );
 		if ( 'cancel' === $cmd ) {
 			$wpdb->delete( $table, array( 'id' => $id, 'owner' => $owner ) );
+			if ( ! empty( $state['app'] ) ) { self::app_request( 'cancel', $id ); }
 			wp_send_json( array( 'cancelled' => true ) );
 		}
 		if ( 'finish' === $cmd && isset( $state['claims'] ) ) {
@@ -217,6 +259,7 @@ final class FORUS_Device_Signin {
 		}
 		if ( 'poll' !== $cmd ) { self::stop(); }
 		if ( isset( $state['claims'] ) ) { self::approved( $state['claims'] ); }
+		if ( ! empty( $state['app'] ) ) { self::poll_app( $row, $state ); }
 		if ( empty( $state['device'] ) ) { self::stop(); }
 		if ( $state['next'] > time() ) { wp_send_json( array( 'wait' => $state['next'] - time() ) ); }
 		// Reserve one upstream poll. A cancelled or expired reservation cannot publish its result.
@@ -235,6 +278,29 @@ final class FORUS_Device_Signin {
 		if ( 'authorization_pending' !== $error ) { $state['interval'] += 5; }
 		$state['next'] = time() + $state['interval']; self::update( $row, $state );
 		wp_send_json( array( 'wait' => $state['interval'] ) );
+	}
+
+	private static function poll_app( $row, array $state ): void {
+		if ( $state['next'] > time() ) { wp_send_json( array( 'wait' => $state['next'] - time() ) ); }
+		$state['next'] = time() + 10;
+		self::update( $row, $state );
+		$result = self::app_request( 'collect', $row->id );
+		if ( in_array( $result['status'] ?? '', array( 'declined', 'expired' ), true ) ) {
+			self::stop( 'Sign-in was declined or expired. Start again.' );
+		}
+		if ( ( $result['status'] ?? '' ) === 'approved' ) {
+			$c = $result['claims'] ?? array();
+			if ( ( $c['iss'] ?? '' ) !== FORUS_Identity::issuer() || empty( $c['sub'] ) ||
+				( $c['exp'] ?? 0 ) <= time() || true !== ( $c['email_verified'] ?? false ) || ! is_email( $c['email'] ?? '' ) ) {
+				self::stop( 'FORUS could not verify this account.' );
+			}
+			$state['claims'] = $c;
+			self::update( $row, $state );
+			self::approved( $c );
+		}
+		$state['next'] = time() + 2;
+		self::update( $row, $state );
+		wp_send_json( array( 'wait' => 2 ) );
 	}
 
 	private static function update( $row, array $state ): void {

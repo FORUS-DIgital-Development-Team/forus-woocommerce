@@ -35,7 +35,7 @@ Write-Output ('Validated ' + $paths.Count + ' package files; SHA256 ' + $digest)
 
 # WordPress sites can install identity independently of WooCommerce.
 $identityRoot = Join-Path $projectRoot 'wordpress/forus-identity'
-$identityArchive = Join-Path $outputDir 'forus-identity-0.2.0.zip'
+$identityArchive = Join-Path $outputDir 'forus-identity-0.2.1.zip'
 $files = @('forus-identity.php', 'device-signin.php', 'device-signin.js', 'device-signin.css', 'qr-generator.js')
 $stream = [IO.File]::Open($identityArchive, [IO.FileMode]::Create)
 try {

@@ -118,10 +118,60 @@ async function password(browser,options,device) {
     console.log('PASS password sign-in in same '+device+' browser context');
   } finally {await ctx.close();}
 }
+async function appApproval(browser, samePhone) {
+  const shopper = await browser.newContext(samePhone
+    ? {...devices['Pixel 7'],ignoreHTTPSErrors:true} : {ignoreHTTPSErrors:true});
+  const app = await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    const {page,before} = await cart(shopper);
+    await page.getByRole('button',{name:'Sign in with the FORUS app'}).click();
+    const panel = page.locator('.forus-shop-signin');
+    const launch = panel.getByRole('link',{name:'Open FORUS Staging'});
+    await launch.waitFor();
+    let captured;
+    if (samePhone) {
+      captured = await launch.getAttribute('href');
+    } else {
+      const bmp = PNG.sync.read(await panel.locator('[data-qr] img').screenshot());
+      captured = jsQR(new Uint8ClampedArray(bmp.data),bmp.width,bmp.height)?.data;
+    }
+    const link = new URL(captured);
+    assert.equal(link.origin,'https://pilot.test');
+    assert.equal(link.pathname,'/shop-sign-in');
+    const request = link.searchParams.get('request');
+    const send = (action, account) => app.request.post(link.origin+'/api/shop-sign-in/pilot',{
+      headers:{Authorization:'Bearer '+process.env.SYNTHETIC_MEMBER},
+      data:{action,request,account}
+    });
+    const review = await (await send('review')).json();
+    assert.equal(review.merchant,'shop.test');
+    assert.ok((await panel.innerText()).includes(review.code));
+    assert.equal((await (await shopper.request.get(shop+'/?pilot_whoami=1')).json()).email,'');
+    assert.equal((await send('approve',review.account)).status(),204);
+    const finish = panel.getByRole('button',{name:'Continue to shop'});
+    await finish.waitFor();
+    const finished = page.waitForResponse(r => r.url().includes('forus_device=1') &&
+      r.request().method() === 'POST' && r.request().postDataJSON()?.action === 'finish');
+    await finish.click();
+    const response = await finished;
+    if (response.status() !== 200) throw Error((await response.json()).error || 'App approval did not finish');
+    await panel.waitFor({state:'detached',timeout:8000}).catch(async () => {
+      throw Error('Checkout still shows sign-in. '+(await panel.innerText()).slice(0,260));
+    });
+    await verify(page,before,'desktop');
+    console.log('PASS ' + (samePhone ? 'same-phone app link' : 'desktop app QR') + ' with simulated authenticated app request');
+  } finally {
+    await app.close();
+    await shopper.close();
+  }
+}
 (async()=>{
   let failed=0;
   for (const [name,engine,test] of [
-    ['Desktop QR',chromium,desktop],
+    ...(process.env.SYNTHETIC_MEMBER ? [
+      ['Desktop app QR',chromium,b=>appApproval(b,false)],
+      ['Same-phone app link',chromium,b=>appApproval(b,true)]
+    ] : [['Desktop QR',chromium,desktop]]),
     ['Android password',chromium,b=>password(b,{...devices['Pixel 7'],ignoreHTTPSErrors:true},'Android Chrome emulation')],
     ['iPhone password',webkit,b=>password(b,mobileOptions,'iPhone WebKit emulation')]
   ]) {
