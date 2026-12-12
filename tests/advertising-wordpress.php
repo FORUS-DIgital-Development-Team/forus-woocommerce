@@ -48,10 +48,17 @@ try {
 	$order = wc_create_order(); $order->set_payment_method( 'forus' );
 	WC()->checkout()->create_order_line_items( $order, WC()->cart ); $order->calculate_totals(); $order->save();
 	$calls = 0;
-	$receiver = static function ( $response, $args, $url ) use ( &$calls, $key, $p, $order ) {
+	$refunds = array();
+	$receiver = static function ( $response, $args, $url ) use ( &$calls, &$refunds, $key, $p, $order ) {
 		if ( ! str_ends_with( $url, '/v1/woo/conversions' ) ) { return $response; }
 		++$calls; $body = json_decode( $args['body'], true );
 		forus_ads_expect( 'Bearer ' . $key === $args['headers']['Authorization'] && $body['product'] === $p->get_id() && $body['order'] === (string) $order->get_id() && 'testticket.testsignature' === $body['ticket'], 'Conversion carries only store credentials, order reference, product and signed click' );
+		if ( isset( $body['order_refund'] ) ) {
+			forus_ads_expect( 4 === count( $body ), 'Refund report adds only the order-level status' );
+			$refunds[] = $body['order_refund'];
+			if ( 1 === count( $refunds ) ) { return new WP_Error( 'temporary', 'Simulated lost reply' ); }
+			return array( 'response' => array( 'code' => 200 ), 'body' => wp_json_encode( array( 'recorded' => true, 'order_refund' => $body['order_refund'] ) ), 'headers' => array() );
+		}
 		return array( 'response' => array( 'code' => 200 ), 'body' => '{"recorded":true}', 'headers' => array() );
 	};
 	add_filter( 'pre_http_request', $receiver, 10, 3 );
@@ -63,6 +70,19 @@ try {
 		forus_ads_expect( (bool) as_has_scheduled_action( 'forus_advertising_paid', array( $order->get_id(), 0 ), FORUS_Advertised_Products::GROUP ), 'Gateway-confirmed order schedules conversion delivery' );
 		FORUS_Advertised_Products::report( $order->get_id(), 1 ); FORUS_Advertised_Products::report( $order->get_id(), 2 );
 		forus_ads_expect( 1 === $calls, 'Gateway confirmation produces a single acknowledged conversion across retries' );
+		$partial = wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => '1.00', 'refund_payment' => false ) );
+		forus_ads_expect( ! is_wp_error( $partial ) && as_has_scheduled_action( 'forus_advertising_refund', array( $order->get_id(), 0 ), FORUS_Advertised_Products::GROUP ), 'Local partial refund queues asynchronous advertising update' );
+		do_action( 'forus_advertising_refund', $order->get_id(), 0 );
+		forus_ads_expect( (bool) as_has_scheduled_action( 'forus_advertising_paid', array( $order->get_id(), 1 ), FORUS_Advertised_Products::GROUP ), 'A lost refund acknowledgement schedules recovery' );
+		FORUS_Advertised_Products::report( $order->get_id(), 1 );
+		FORUS_Advertised_Products::report( $order->get_id(), 2 );
+		forus_ads_expect( array( 'partial', 'partial' ) === $refunds, 'Acknowledged partial refund is not sent again' );
+		$remaining = wc_get_order( $order->get_id() )->get_remaining_refund_amount();
+		$full = wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => $remaining, 'refund_payment' => false ) );
+		forus_ads_expect( ! is_wp_error( $full ) && ! wc_get_order( $order->get_id() )->is_paid(), 'Fully refunded test order is no longer paid' );
+		FORUS_Advertised_Products::report( $order->get_id(), 0 );
+		FORUS_Advertised_Products::report( $order->get_id(), 1 );
+		forus_ads_expect( 4 === $calls && array( 'partial', 'partial', 'full' ) === $refunds, 'Full refund acknowledged once without another sale' );
 	} finally { remove_filter( 'pre_http_request', $receiver, 10 ); }
 	wp_set_object_terms( $p->get_id(), array(), 'product_tag' ); $request->set_param( 'product', $p->get_id() );
 	forus_ads_expect( array() === rest_do_request( $request )->get_data()['products'], 'Removing the tag withdraws the product' );
