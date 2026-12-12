@@ -36,6 +36,20 @@ final class FORUS_Advertised_Products {
 			}
 		} );
 		add_action( 'forus_advertising_paid', array( self::class, 'report' ), 10, 2 );
+		// Woo fires this after saving the refund. Keep this job separate from a
+		// payment job which may already be running against the previous totals.
+		add_action( 'woocommerce_order_refunded', static function ( $order_id ) {
+			if ( ! self::key() ) { return; }
+			$order = wc_get_order( $order_id );
+			if ( ! $order instanceof WC_Order || 'forus' !== $order->get_payment_method() ) { return; }
+			foreach ( $order->get_items() as $line ) {
+				if ( $line->get_meta( '_forus_ad_click' ) ) {
+					as_schedule_single_action( time() + 5, 'forus_advertising_refund', array( (int) $order_id, 0 ), self::GROUP, false );
+					break;
+				}
+			}
+		} );
+		add_action( 'forus_advertising_refund', array( self::class, 'report' ), 10, 2 );
 	}
 
 	private static function key(): string {
@@ -141,22 +155,62 @@ final class FORUS_Advertised_Products {
 		}
 		return $gateways;
 	}
+	/** Order-level accounting only. A partial refund may relate to another product. */
+	private static function refund_scope( $order ): string {
+		$decimals = wc_get_price_decimals();
+		try {
+			$total = FORUS_Policy::minor( (string) $order->get_total(), $decimals );
+			$refunded = FORUS_Policy::minor( (string) $order->get_total_refunded(), $decimals );
+		} catch ( InvalidArgumentException $error ) {
+			return '';
+		}
+		if ( $refunded > $total ) { return ''; }
+		return $total === $refunded ? 'full' : 'partial';
+	}
+
+	private static function send_report( array $body ): string {
+		$base = defined( 'FORUS_ADVERTISING_ORIGIN' ) ? FORUS_ADVERTISING_ORIGIN : 'https://staging-advertising.forus.digital';
+		if ( ! in_array( $base, array( 'https://staging-advertising.forus.digital', 'https://advertising.forus.digital' ), true ) ) { return 'stop'; }
+		$response = wp_safe_remote_post( $base . '/v1/woo/conversions', array(
+			'redirection' => 0, 'timeout' => 8,
+			'headers' => array( 'Authorization' => 'Bearer ' . self::key(), 'Content-Type' => 'application/json' ),
+			'body' => wp_json_encode( $body ),
+		) );
+		$status = wp_remote_retrieve_response_code( $response );
+		if ( ! $status || 429 === $status || $status >= 500 ) { return 'retry'; }
+		if ( 200 !== $status ) { return 'stop'; }
+		$ack = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( true !== ( $ack['recorded'] ?? false ) ) { return 'retry'; }
+		if ( ! isset( $body['order_refund'] ) ) { return 'paid'; }
+		$scope = $ack['order_refund'] ?? '';
+		return ( 'full' === $scope || $scope === $body['order_refund'] ) ? $scope : 'retry';
+	}
+
 	public static function report( $order_id, $attempt ): void {
 		$order = wc_get_order( $order_id );
-		if ( ! self::key() || ! $order || 'forus' !== $order->get_payment_method() || ! $order->is_paid() ) { return; }
+		if ( ! self::key() || ! $order instanceof WC_Order || 'forus' !== $order->get_payment_method() ) { return; }
+		$scope = self::refund_scope( $order );
+		if ( ! $order->is_paid() && ! ( $scope && $order->get_date_paid() ) ) { return; }
 		$retry = false;
 		foreach ( $order->get_items() as $line ) {
 			$ticket = $line->get_meta( '_forus_ad_click' );
-			if ( ! $ticket || $line->get_meta( '_forus_ad_reported' ) ) { continue; }
-			if ( 'completed' !== $order->get_meta( '_forus_last_status' ) ) { $retry = true; continue; }
-			$base = defined( 'FORUS_ADVERTISING_ORIGIN' ) ? FORUS_ADVERTISING_ORIGIN : 'https://staging-advertising.forus.digital';
-			if ( ! in_array( $base, array( 'https://staging-advertising.forus.digital', 'https://advertising.forus.digital' ), true ) ) { return; }
-			$response = wp_safe_remote_post( rtrim( $base, '/' ) . '/v1/woo/conversions', array( 'redirection' => 0, 'timeout' => 8, 'headers' => array( 'Authorization' => 'Bearer ' . self::key(), 'Content-Type' => 'application/json' ),
-				'body' => wp_json_encode( array( 'ticket' => $ticket, 'product' => (int) $line->get_product_id(), 'order' => (string) $order_id ) ) ) );
-			$status = wp_remote_retrieve_response_code( $response );
-			if ( 200 === $status && true === ( json_decode( wp_remote_retrieve_body( $response ), true )['recorded'] ?? false ) ) {
+			if ( ! $ticket ) { continue; }
+			$body = array( 'ticket' => $ticket, 'product' => (int) $line->get_product_id(), 'order' => (string) $order_id );
+			if ( ! $line->get_meta( '_forus_ad_reported' ) ) {
+				if ( 'completed' !== $order->get_meta( '_forus_last_status' ) ) { $retry = true; continue; }
+				$result = self::send_report( $body );
+				if ( 'retry' === $result ) { $retry = true; continue; }
+				if ( 'paid' !== $result ) { continue; }
 				$line->update_meta_data( '_forus_ad_reported', 'yes' ); $line->save();
-			} elseif ( ! $status || 429 === $status || $status >= 500 ) { $retry = true; }
+			}
+			$sent = $line->get_meta( '_forus_ad_order_refund' );
+			if ( ! $scope || $sent === $scope || 'full' === $sent ) { continue; }
+			$result = self::send_report( $body + array( 'order_refund' => $scope ) );
+			if ( 'retry' === $result ) { $retry = true; continue; }
+			if ( in_array( $result, array( 'partial', 'full' ), true ) ) {
+				$line->update_meta_data( '_forus_ad_order_refund', $result );
+				$line->save();
+			}
 		}
 		if ( $retry && $attempt < 12 ) {
 			as_schedule_single_action( time() + min( 3600, 30 * ( 2 ** $attempt ) ), 'forus_advertising_paid', array( (int) $order_id, $attempt + 1 ), self::GROUP, true );
