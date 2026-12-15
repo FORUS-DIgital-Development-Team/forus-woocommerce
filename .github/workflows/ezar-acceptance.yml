@@ -18,3 +18,4 @@ jobs:
           bash -n deploy/merchant-site/ezar-acceptance/install-staged.sh
           php deploy/merchant-site/ezar-acceptance/test-openpay.php
           php deploy/merchant-site/ezar-acceptance/test-invoice-attempt.php
+          php deploy/merchant-site/ezar-acceptance/test-invoice-inspection.php

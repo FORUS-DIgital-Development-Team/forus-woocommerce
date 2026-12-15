@@ -61,10 +61,17 @@ final class FORUS_Ezar_OpenPay_Client {
     }
     /** Never treats a return URL, callback payload or undocumented status as settlement evidence. */
     public function assess_invoice($invoice, $expected) {
+        if (!is_array($invoice) || !is_array($expected)) return array('paid'=>false,'reason'=>'missing_evidence');
         foreach (array('id','accountId','tokenId','amount','description') as $key) {
             if (!array_key_exists($key,$invoice) || !array_key_exists($key,$expected)) return array('paid'=>false,'reason'=>'missing_evidence');
         }
+        foreach (array('id','accountId','tokenId','description') as $key) {
+            if (!is_string($invoice[$key]) || !is_string($expected[$key])) return array('paid'=>false,'reason'=>'binding_mismatch');
+        }
         if (strtolower((string)$invoice['id'])!==strtolower((string)$expected['id']) || strtolower((string)$invoice['accountId'])!==$this->account_id || strtolower((string)$expected['accountId'])!==$this->account_id || strtolower((string)$invoice['tokenId'])!==$this->token_id || strtolower((string)$expected['tokenId'])!==$this->token_id || $invoice['description']!==$expected['description']) return array('paid'=>false,'reason'=>'binding_mismatch');
+        foreach (array($invoice['amount'], $expected['amount']) as $amount) {
+            if (!is_string($amount) && !is_int($amount) && !is_float($amount)) return array('paid'=>false,'reason'=>'invalid_amount');
+        }
         try { if (self::amount_minor((string)$invoice['amount'])!==self::amount_minor((string)$expected['amount'])) return array('paid'=>false,'reason'=>'amount_mismatch'); }
         catch (InvalidArgumentException $e) { return array('paid'=>false,'reason'=>'invalid_amount'); }
         return array('paid'=>false,'reason'=>'provider_settlement_contract_pending');

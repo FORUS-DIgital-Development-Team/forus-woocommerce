@@ -169,4 +169,5 @@ $service->create( 42 );
 $order->status = 'failed';
 $api->evidence = $order->get_meta( '_forus_snapshot' ) + array( 'status' => 'completed' );
 check( true === $service->reconcile( 42 ) && 0 === $order->paid_calls && 'yes' === $order->get_meta( '_forus_manual_review' ), 'Late settlement on failed order requires review' );
+require __DIR__ . '/refund-recovery.php';
 echo 'All ' . $GLOBALS['checks'] . ' assertions passed.' . PHP_EOL;
