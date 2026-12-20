@@ -10,14 +10,15 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 	public function __construct() {
 		$this->id = 'forus';
 		$this->method_title = 'FORUS';
-		$this->method_description = __( 'Hosted checkout. Sandbox candidate using merchant-checkout-v1. Live payments are disabled. Sandbox refunds require separate opt-in and provider acceptance.', 'forus-woocommerce' );
+		$this->method_description = __( 'FORUS hosted checkout. The production mug pilot requires merchant provisioning.', 'forus-woocommerce' );
 		$this->has_fields = false;
 		$this->supports = array( 'products' );
-		if ( defined( 'FORUS_WC_ENABLE_TEST_REFUNDS' ) && true === FORUS_WC_ENABLE_TEST_REFUNDS ) {
-			$this->supports[] = 'refunds';
-		}
 		$this->init_form_fields();
 		$this->init_settings();
+		if ( 'sandbox' === $this->get_option( 'environment', 'sandbox' ) &&
+			defined( 'FORUS_WC_ENABLE_TEST_REFUNDS' ) && true === FORUS_WC_ENABLE_TEST_REFUNDS ) {
+			$this->supports[] = 'refunds';
+		}
 		$this->title = $this->get_option( 'title', 'FORUS' );
 		$this->description = $this->get_option( 'description', 'Continue to FORUS secure checkout.' );
 		$this->enabled = $this->get_option( 'enabled', 'no' );
@@ -43,6 +44,20 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 	}
 
 	private function configuration(): array {
+		if ( 'live' === $this->get_option( 'environment', 'sandbox' ) ) {
+			// Production credentials and the two approved endpoints are supplied
+			// by the release owner, never inherited from the sandbox admin form.
+			$base = defined( 'FORUS_MUG_API_BASE' ) ? rtrim( FORUS_MUG_API_BASE, '/' ) : '';
+			return array(
+				'environment' => 'live', 'base' => $base,
+				'key' => defined( 'FORUS_MUG_API_KEY' ) ? FORUS_MUG_API_KEY : '',
+				'secret' => defined( 'FORUS_MUG_WEBHOOK_SECRET' ) ? FORUS_MUG_WEBHOOK_SECRET : '',
+				'merchant' => defined( 'FORUS_MUG_MERCHANT_ID' ) ? FORUS_MUG_MERCHANT_ID : '',
+				'api_hosts' => array( strtolower( (string) wp_parse_url( $base, PHP_URL_HOST ) ) ),
+				'checkout_hosts' => defined( 'FORUS_MUG_CHECKOUT_HOST' ) ? array( FORUS_MUG_CHECKOUT_HOST ) : array(),
+				'currencies' => array( 'ZAR' => 2 ),
+			);
+		}
 		$base = rtrim( (string) $this->get_option( 'api_base_url', '' ), '/' );
 		$host = strtolower( (string) wp_parse_url( $base, PHP_URL_HOST ) );
 		return array(
@@ -58,7 +73,22 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 	}
 
 	public function is_available() {
+		if ( 'live' === $this->config['environment'] ) {
+			if ( ! $this->api->can_retry_create() || 'yes' !== $this->enabled ) { return false; }
+			// Before the ad handoff adds the first line, checkout() verifies the ticket.
+			if ( isset( $_GET['forus_shop'], $_GET['forus_product'] ) && '34' === $_GET['forus_product'] ) {
+				return parent::is_available();
+			}
+			$cart = WC()->cart ? WC()->cart->get_cart() : array();
+			$line = count( $cart ) === 1 ? reset( $cart ) : null;
+			if ( ! $line || 34 !== (int) $line['product_id'] || empty( $line['forus_ad_click'] ) ) { return false; }
+		}
 		return $this->api->ready() && 'yes' === $this->enabled && parent::is_available();
+	}
+
+	public function live_mug_checkout_available(): bool {
+		return 'live' === $this->config['environment'] && 'yes' === $this->enabled && $this->api->can_retry_create()
+			&& ! is_wp_error( $this->api->capabilities() );
 	}
 
 	public function validate_password_field( $key, $value ) {
@@ -80,14 +110,14 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 	}
 
 	public function admin_options() {
-		echo '<h2>FORUS</h2><p><strong>' . esc_html__( 'Release status: sandbox candidate. Live payments are disabled; sandbox refunds require separate opt-in.', 'forus-woocommerce' ) . '</strong></p>';
+		echo '<h2>FORUS</h2><p><strong>' . esc_html__( 'Production mug checkout requires the provisioned FORUS Digital merchant. The shop sets price and shipping.', 'forus-woocommerce' ) . '</strong></p>';
 		echo '<p>' . esc_html__( 'Existing settings are retained. Sandbox checkout requires explicit test opt-in and a matching backend deployment. Provider/store acceptance is still required.', 'forus-woocommerce' ) . '</p>';
 		echo '<p>Webhook URL: <code>' . esc_html( add_query_arg( 'wc-api', 'forus_webhook', home_url( '/' ) ) ) . '</code></p>';
 		echo '<p><a href="https://github.com/FORUS-DIgital-Development-Team/forus-woocommerce">' . esc_html__( 'Merchant documentation and release status', 'forus-woocommerce' ) . '</a></p>';
 		parent::admin_options();
-		echo '<p>' . esc_html__( 'Save settings before running the read-only sandbox connection test. A successful connection does not authorise payment execution.', 'forus-woocommerce' ) . '</p>';
+		echo '<p>' . esc_html__( 'Save settings to check the configured merchant connection.', 'forus-woocommerce' ) . '</p>';
 		// Use an external submit target rather than nesting a form inside WC settings.
-		echo '<button type="submit" class="button" formaction="' . esc_url( admin_url( 'admin-post.php?action=forus_connection_test' ) ) . '" formmethod="post" name="forus_test_nonce" value="' . esc_attr( wp_create_nonce( 'forus_connection_test' ) ) . '">Test saved sandbox connection</button>';
+		echo '<button type="submit" class="button" formaction="' . esc_url( admin_url( 'admin-post.php?action=forus_connection_test' ) ) . '" formmethod="post" name="forus_test_nonce" value="' . esc_attr( wp_create_nonce( 'forus_connection_test' ) ) . '">Check merchant connection</button>';
 	}
 
 	public function connection_test(): void {
@@ -96,7 +126,7 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 		}
 		check_admin_referer( 'forus_connection_test', 'forus_test_nonce' );
 		$result = $this->api->capabilities();
-		wp_die( esc_html( is_wp_error( $result ) ? $result->get_error_message() : 'Sandbox merchant connection verified. This does not establish provider acceptance or enable live payments.' ), 'FORUS connection test', array( 'response' => 200, 'back_link' => true ) );
+		wp_die( esc_html( is_wp_error( $result ) ? $result->get_error_message() : 'The configured merchant connection is available.' ), 'FORUS merchant connection', array( 'response' => 200, 'back_link' => true ) );
 	}
 
 	public function process_payment( $order_id ): array {
@@ -144,7 +174,7 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 		$id = isset( $_GET['order_id'] ) && is_scalar( $_GET['order_id'] ) ? absint( $_GET['order_id'] ) : 0;
 		$key = isset( $_GET['key'] ) && is_string( $_GET['key'] ) ? wp_unslash( $_GET['key'] ) : '';
 		$order = wc_get_order( $id );
-		if ( ! $this->api->ready() || ! $order || 'forus' !== $order->get_payment_method() || '' === $key || ! hash_equals( $order->get_order_key(), $key ) || ! in_array( $order->get_status(), array( 'pending', 'failed' ), true ) || (int) $order->get_meta( '_forus_checkout_expires' ) < time() ) {
+		if ( ! $this->api->can_retry_create() || ! $order || 'forus' !== $order->get_payment_method() || '' === $key || ! hash_equals( $order->get_order_key(), $key ) || ! in_array( $order->get_status(), array( 'pending', 'failed' ), true ) || (int) $order->get_meta( '_forus_checkout_expires' ) < time() ) {
 			wp_die( 'FORUS checkout is unavailable or expired.', '', array( 'response' => 403 ) );
 		}
 		$evidence = $this->api->status( (string) $order->get_meta( '_forus_payment_session_id' ) );
