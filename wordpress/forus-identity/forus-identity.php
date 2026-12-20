@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FORUS Identity
  * Description: Sign in to WordPress and WooCommerce with FORUS.
- * Version: 0.2.1
+ * Version: 0.2.2-pilot.1
  * Requires at least: 6.5
  * Requires PHP: 8.1
  * Requires Plugins: daggerhart-openid-connect-generic
@@ -11,7 +11,7 @@
 defined( 'ABSPATH' ) || exit;
 
 final class FORUS_Identity {
-	const ISSUER = 'https://auth.forus.digital/realms/forus';
+	const ISSUER = 'https://forus-shop-pilot-identity-586874764372.africa-south1.run.app/realms/forus';
 	private static bool $configured = false;
 	private static bool $allow_create = false;
 	private static bool $internal_issuer = false;
@@ -22,8 +22,7 @@ final class FORUS_Identity {
 		return self::$allow_create;
 	}
 	public static function issuer(): string {
-		return defined( 'FORUS_WP_STAGING_ISSUER' ) && 'staging' === wp_get_environment_type()
-			? rtrim( FORUS_WP_STAGING_ISSUER, '/' ) : self::ISSUER;
+		return self::ISSUER;
 	}
 	public static function qr_enabled(): bool {
 		return self::$configured && defined( 'FORUS_WP_DEVICE_SIGNIN' ) && true === FORUS_WP_DEVICE_SIGNIN
@@ -34,6 +33,12 @@ final class FORUS_Identity {
 		if ( ! class_exists( 'OpenID_Connect_Generic' ) || version_compare( OpenID_Connect_Generic::VERSION, '3.11.5', '<' ) ||
 			! defined( 'FORUS_WP_CLIENT_ID' ) || ! defined( 'FORUS_WP_CLIENT_SECRET' ) || ! FORUS_WP_CLIENT_ID || ! FORUS_WP_CLIENT_SECRET ||
 			'https' !== wp_parse_url( home_url( '/' ), PHP_URL_SCHEME ) ) { return $settings; }
+		if ( 'staging' !== wp_get_environment_type() || ! defined( 'FORUS_WP_STAGING_ISSUER' ) ||
+			self::ISSUER !== rtrim( FORUS_WP_STAGING_ISSUER, '/' ) ||
+			'https://identity-accept---forus-shop-pilot-6kg73n2nhq-bq.a.run.app' !== untrailingslashit( home_url( '/' ) ) ||
+			'forus-shop-pilot-acceptance' !== FORUS_WP_CLIENT_ID ) {
+			return $settings;
+		}
 		$issuer = self::issuer();
 		if ( 'https' !== wp_parse_url( $issuer, PHP_URL_SCHEME ) ) { return $settings; }
 		$base = $issuer . '/protocol/openid-connect/';
@@ -79,6 +84,11 @@ final class FORUS_Identity {
 	}
 }
 require_once __DIR__ . '/device-signin.php';
+// Keep the return address identical to the one registered on the pilot client.
+add_filter( 'logout_redirect', static function ( $url ) {
+	return 'staging' === wp_get_environment_type() && 'https://identity-accept---forus-shop-pilot-6kg73n2nhq-bq.a.run.app' === untrailingslashit( home_url( '/' ) )
+		? home_url( '/' ) : $url;
+}, 98 );
 add_filter( 'openid-connect-generic-settings', array( 'FORUS_Identity', 'settings' ) );
 add_filter( 'openid-connect-generic-alter-user-data', array( 'FORUS_Identity', 'new_user' ) );
 add_shortcode( 'forus_sign_in', array( 'FORUS_Identity', 'button' ) );
