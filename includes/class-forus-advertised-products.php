@@ -92,12 +92,34 @@ final class FORUS_Advertised_Products {
 		$items = array();
 		foreach ( $id ? array( wc_get_product( $id ) ) : $query->products as $p ) {
 			if ( ! self::eligible( $p ) ) { continue; }
-			$items[] = array( 'id' => $p->get_id(), 'name' => wp_html_excerpt( wp_strip_all_tags( $p->get_name() ), 240 ), 'sku' => wp_html_excerpt( $p->get_sku(), 100 ),
+			$live_mug = 34 === $p->get_id() && self::production_mug_shop();
+			if ( $live_mug ) {
+				$gateway = WC()->payment_gateways()->payment_gateways()['forus'] ?? null;
+				if ( 'FORUS-MUG-001' !== $p->get_sku() || 'ZAR' !== get_woocommerce_currency() || ! $p->is_type( 'simple' ) ||
+					! $gateway instanceof WC_FORUS_Gateway || ! $gateway->live_mug_checkout_available() ) { continue; }
+			}
+			$items[] = array( 'id' => $p->get_id(), 'live_mug_checkout' => $live_mug, 'name' => wp_html_excerpt( wp_strip_all_tags( $p->get_name() ), 240 ), 'sku' => wp_html_excerpt( $p->get_sku(), 100 ),
 				'price' => (string) wc_get_price_to_display( $p ), 'currency' => get_woocommerce_currency(),
 				'image' => (string) wp_get_attachment_image_url( $p->get_image_id(), 'full' ), 'description' => wp_html_excerpt( wp_strip_all_tags( $p->get_short_description() ), 400 ) );
 		}
 		$response = rest_ensure_response( array( 'proof' => hash( 'sha256', $key ), 'products' => $items, 'more' => $query && $page < $query->max_num_pages ) );
 		$response->header( 'Cache-Control', 'private, no-store' ); return $response;
+	}
+	private static function production_mug_shop(): bool {
+		return 'production' === wp_get_environment_type() && 'https://shop.forus.digital' === untrailingslashit( home_url() );
+	}
+	public static function live_mug_ticket( $ticket ): bool {
+		$key = self::key();
+		if ( ! $key || ! is_string( $ticket ) || strlen( $ticket ) > 1600 || strlen( $ticket ) < 40 ) { return false; }
+		$response = wp_safe_remote_post( 'https://advertising.forus.digital/v1/woo/mug-checkout', array(
+			'redirection' => 0, 'timeout' => 5, 'limit_response_size' => 4096,
+			'headers' => array( 'Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json' ),
+			'body' => wp_json_encode( array( 'ticket' => $ticket ) ),
+		) );
+		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) { return false; }
+		$data = json_decode( wp_remote_retrieve_body( $response ), true );
+		return true === ( $data['eligible'] ?? false ) && 34 === ( $data['product'] ?? null )
+			&& 'woo_' . substr( hash( 'sha256', $key ), 0, 40 ) === ( $data['store'] ?? '' );
 	}
 	public static function checkout(): void {
 		if ( ! isset( $_GET['forus_product'], $_GET['forus_shop'] ) || ! is_string( $_GET['forus_product'] ) || ! is_string( $_GET['forus_shop'] ) ) { return; }
@@ -118,6 +140,17 @@ final class FORUS_Advertised_Products {
 		}
 		$ticket = $_GET['forus_click'] ?? '';
 		$ticket = is_string( $ticket ) && strlen( $ticket ) <= 1600 && preg_match( '/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D', $ticket ) ? $ticket : '';
+		if ( 34 === $id && self::production_mug_shop() ) {
+			if ( 'FORUS-MUG-001' !== $p->get_sku() || ! $p->is_type( 'simple' ) || ! self::live_mug_ticket( $ticket ) ) {
+				wp_safe_redirect( get_permalink( $id ) ); exit;
+			}
+			foreach ( WC()->cart->get_cart() as $line ) {
+				if ( 34 !== (int) $line['product_id'] || ( $line['forus_ad_click'] ?? '' ) !== $ticket ) {
+					wc_add_notice( 'Please finish your existing cart before starting the LuckyX mug checkout.', 'notice' );
+					wp_safe_redirect( wc_get_cart_url() ); exit;
+				}
+			}
+		}
 		WC()->session->set( 'chosen_payment_method', 'forus' );
 		if ( $p->is_type( 'variable' ) ) {
 			WC()->session->set( 'forus_ad_choice', array( 'id' => $id, 'ticket' => $ticket, 'until' => time() + 1800 ) );
@@ -168,10 +201,11 @@ final class FORUS_Advertised_Products {
 		return $total === $refunded ? 'full' : 'partial';
 	}
 
-	private static function send_report( array $body ): string {
+	private static function send_report( array $body, bool $live_mug ): string {
 		$base = defined( 'FORUS_ADVERTISING_ORIGIN' ) ? FORUS_ADVERTISING_ORIGIN : 'https://staging-advertising.forus.digital';
 		if ( ! in_array( $base, array( 'https://staging-advertising.forus.digital', 'https://advertising.forus.digital' ), true ) ) { return 'stop'; }
-		$response = wp_safe_remote_post( $base . '/v1/woo/conversions', array(
+		if ( $live_mug && 'https://advertising.forus.digital' !== $base ) { return 'stop'; }
+		$response = wp_safe_remote_post( $base . ( $live_mug ? '/v1/woo/mug-conversions' : '/v1/woo/conversions' ), array(
 			'redirection' => 0, 'timeout' => 8,
 			'headers' => array( 'Authorization' => 'Bearer ' . self::key(), 'Content-Type' => 'application/json' ),
 			'body' => wp_json_encode( $body ),
@@ -196,16 +230,18 @@ final class FORUS_Advertised_Products {
 			$ticket = $line->get_meta( '_forus_ad_click' );
 			if ( ! $ticket ) { continue; }
 			$body = array( 'ticket' => $ticket, 'product' => (int) $line->get_product_id(), 'order' => (string) $order_id );
+			$snapshot = $order->get_meta( '_forus_snapshot' );
+			$live_mug = 34 === $body['product'] && is_array( $snapshot ) && 'live' === ( $snapshot['environment'] ?? null );
 			if ( ! $line->get_meta( '_forus_ad_reported' ) ) {
 				if ( 'completed' !== $order->get_meta( '_forus_last_status' ) ) { $retry = true; continue; }
-				$result = self::send_report( $body );
+				$result = self::send_report( $body, $live_mug );
 				if ( 'retry' === $result ) { $retry = true; continue; }
 				if ( 'paid' !== $result ) { continue; }
 				$line->update_meta_data( '_forus_ad_reported', 'yes' ); $line->save();
 			}
 			$sent = $line->get_meta( '_forus_ad_order_refund' );
 			if ( ! $scope || $sent === $scope || 'full' === $sent ) { continue; }
-			$result = self::send_report( $body + array( 'order_refund' => $scope ) );
+			$result = self::send_report( $body + array( 'order_refund' => $scope ), $live_mug );
 			if ( 'retry' === $result ) { $retry = true; continue; }
 			if ( in_array( $result, array( 'partial', 'full' ), true ) ) {
 				$line->update_meta_data( '_forus_ad_order_refund', $result );
