@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FORUS Connect merchandise orders
  * Description: Isolated, unpaid Connect orders on the existing FORUS demonstration shop.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires PHP: 8.1
  */
 namespace Forus\ConnectDemo;
@@ -85,18 +85,47 @@ function owned($o,$who) {
       && $o->has_status('forus-demo') && !$o->is_paid() && !$o->get_transaction_id()
       && !$o->get_date_paid() && $o->get_currency()==='ZAR' && !$o->get_payment_method();
 }
-function summary($o) {
-    return ['ref'=>$o->get_meta('_forus_connect_ref'),'number'=>(string)$o->get_id(),
+function summary($o,$progress=false) {
+    $changed=$o->get_meta('_forus_connect_changed');
+    return ($progress && $changed ? ['changedAt'=>$changed] : []) + ['ref'=>$o->get_meta('_forus_connect_ref'),'number'=>(string)$o->get_id(),
         'at'=>gmdate('c',$o->get_date_created()->getTimestamp()),
         'method'=>$o->get_meta('_forus_connect_method'),'stage'=>$o->get_meta('_forus_connect_stage'),
         'lines'=>$o->get_meta('_forus_connect_lines'),'total'=>(int)round(100*(float)$o->get_total())];
 }
-function history($who) {
+function history($who,$progress=false) {
     $found=wc_get_orders(['type'=>'shop_order','status'=>'wc-forus-demo','limit'=>21,
       'orderby'=>'date','order'=>'DESC','meta_query'=>[['key'=>'_forus_connect_owner','value'=>$who]]]);
     $result=[];
-    foreach($found as $o)if(owned($o,$who))$result[]=summary($o);
+    foreach($found as $o)if(owned($o,$who))$result[]=summary($o,$progress);
     return envelope(['orders'=>array_slice($result,0,20),'more'=>count($result)>20]);
+}
+// The same order lock is used for shop actions and customer cancellation.
+// Never use a sequential order number alone as a public lookup key.
+function receipt($in,$who,$cancel) {
+    global $wpdb;
+    $ref=$in['ref']??'';
+    if(!is_string($ref)||!preg_match('/^[a-f0-9-]{36}$/D',$ref))return blocked(400);
+    $slot=get_option('forus_connect_receipt_'.$ref,false);
+    if(!is_array($slot)||empty($slot['order']))return blocked(404);
+    $id=(int)$slot['order'];
+    $lock='fc_order_'.$id;
+    if(1!==(int)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 2)',$lock)))return blocked(503);
+    try{
+        $o=wc_get_order($id);
+        if(!owned($o,$who)||$o->get_meta('_forus_connect_ref')!==$ref)return blocked(404);
+        $current=$o->get_meta('_forus_connect_stage');
+        if($cancel && $current!=='cancelled'){
+            if(($in['stage']??null)!==$current||!in_array('cancelled',moves($o),true))return blocked(409);
+            if(\WC_Data_Store::load('webhook')->search_webhooks(['status'=>'active']))return blocked(503);
+            $o->update_meta_data('_forus_connect_stage','cancelled');
+            $o->update_meta_data('_forus_connect_changed',gmdate('c'));
+            $o->save_meta_data();
+            $o->add_order_note('Connect demo · Cancelled by customer · No payment or shipment.',0,false);
+            $o=wc_get_order($id);
+            if(!owned($o,$who)||$o->get_meta('_forus_connect_stage')!=='cancelled')return blocked(423);
+        }
+        return envelope(['order'=>summary($o,true)]);
+    }finally{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));}
 }
 function place($in,$who) {
     global $wpdb;
@@ -170,7 +199,8 @@ add_action('rest_api_init',function(){
             if($action==='list')return envelope(['products'=>array_values(array_column(catalogue(),'public'))]);
             $who=$in['owner']??'';
             if(!is_string($who)||!preg_match('/^[a-f0-9]{64}$/D',$who))return blocked(403);
-            if($action==='history')return history($who);
+            if($action==='history')return history($who,($in['progress']??null)===true);
+            if($action==='receipt'||$action==='cancel')return receipt($in,$who,$action==='cancel');
             if($action==='place')return place($in,$who);
             return blocked(400);
         }
@@ -210,6 +240,7 @@ foreach(LABELS as $state=>$label){
             if(!can_update($fresh)||!in_array($state,moves($fresh),true))return;
             if(\WC_Data_Store::load('webhook')->search_webhooks(['status'=>'active']))return;
             $fresh->update_meta_data('_forus_connect_stage',$state);
+            $fresh->update_meta_data('_forus_connect_changed',gmdate('c'));
             $fresh->save_meta_data();
             $fresh->add_order_note('Connect demo · '.$label.' · No payment or shipment.',0,true);
         }finally{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));}
