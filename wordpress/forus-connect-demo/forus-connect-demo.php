@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FORUS Connect merchandise orders
  * Description: Isolated, unpaid Connect orders on the existing FORUS demonstration shop.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires PHP: 8.1
  */
 namespace Forus\ConnectDemo;
@@ -36,7 +36,6 @@ function enabled() {
         && 'yes'===get_option('woocommerce_custom_orders_table_enabled')
         && 'ZAR'===get_woocommerce_currency() && !wc_tax_enabled()
         && 'no'===(get_option('woocommerce_forus_settings')['enabled']??'')
-        && defined('FORUS_WC_ENABLE_TEST_CHECKOUT') && !FORUS_WC_ENABLE_TEST_CHECKOUT
         && (!defined('FORUS_MUG_LIVE_CHECKOUT') || !FORUS_MUG_LIVE_CHECKOUT);
 }
 function auth($r) {
@@ -189,6 +188,7 @@ add_action('woocommerce_admin_order_data_after_order_details',function($o){
       '<br>Use Order actions to simulate progress. Do not ship or collect payment.</p>';
 });
 add_filter('woocommerce_order_actions',function($actions,$o=null){
+    if(!$o && isset($GLOBALS['theorder']))$o=$GLOBALS['theorder'];
     if(can_update($o))foreach(moves($o) as $next)$actions['forus_connect_'.$next]='Connect demo · '.LABELS[$next];
     return $actions;
 },10,2);
