@@ -178,18 +178,24 @@ final class FORUS_Service {
 				$order->save();
 			}
 			if ( 'completed' === $operation['state'] && 'reconcile' === ( $operation['local_handling'] ?? '' ) ) {
-				// An intervening local/manual refund makes attribution ambiguous. Never guess or duplicate it.
-				if ( (string) $order->get_total_refunded() !== $operation['local_total'] ) {
-					return $this->error( 'refund_local_accounting_review' );
-				}
-				$local = wc_create_refund( array( 'order_id' => $id, 'amount' => $operation['amount'] / ( 10 ** $snapshot['decimals'] ),
-					'reason' => $operation['reason'] ?? 'FORUS confirmed refund', 'refund_payment' => false, 'restock_items' => false ) );
+				$local = $this->recorded_refund( $order, $operation, $snapshot );
 				if ( is_wp_error( $local ) ) {
-					$this->schedule( $order, true );
-					return $this->error( 'refund_local_accounting_review' );
+					return $local;
 				}
-				$local->update_meta_data( '_forus_refund_key', $operation['key'] );
-				$local->save();
+				if ( false === $local ) {
+					// An untagged/manual refund cannot be attributed safely. Never guess or duplicate it.
+					if ( (string) $order->get_total_refunded() !== $operation['local_total'] ) {
+						return $this->error( 'refund_local_accounting_review' );
+					}
+					$local = wc_create_refund( array( 'order_id' => $id, 'amount' => $operation['amount'] / ( 10 ** $snapshot['decimals'] ),
+						'reason' => $operation['reason'] ?? 'FORUS confirmed refund', 'refund_payment' => false, 'restock_items' => false ) );
+					if ( is_wp_error( $local ) ) {
+						$this->schedule( $order, true );
+						return $this->error( 'refund_local_accounting_review' );
+					}
+					$local->update_meta_data( '_forus_refund_key', $operation['key'] );
+					$local->save();
+				}
 				$operation['local_handling'] = 'accounted';
 				$operation['local_refund_id'] = $local->get_id();
 				$order->update_meta_data( '_forus_refund_operation', $operation );
@@ -200,6 +206,38 @@ final class FORUS_Service {
 			}
 			return true;
 		} );
+	}
+
+	/** Recover only the uniquely tagged accounting record left by this operation. */
+	private function recorded_refund( $order, array $operation, array $snapshot ) {
+		if ( ! is_string( $operation['key'] ?? null ) || '' === $operation['key'] ) {
+			return $this->error( 'refund_local_accounting_review' );
+		}
+		$matches = array();
+		foreach ( $order->get_refunds() as $refund ) {
+			if ( $refund->get_meta( '_forus_refund_key' ) === $operation['key'] ) {
+				$matches[] = $refund;
+			}
+		}
+		if ( ! $matches ) {
+			return false;
+		}
+		$local = $matches[0];
+		if ( 1 !== count( $matches ) || $local->get_id() <= 0 || 'shop_order_refund' !== $local->get_type()
+			|| $local->get_parent_id() !== $order->get_id() || $local->get_currency() !== $snapshot['currency'] || $local->get_refunded_payment() ) {
+			return $this->error( 'refund_local_accounting_review' );
+		}
+		try {
+			$prior = preg_match( '/^0(?:\.0+)?$/D', (string) $operation['local_total'] ) ? 0 : FORUS_Policy::minor( (string) $operation['local_total'], $snapshot['decimals'] );
+			$now = FORUS_Policy::minor( (string) $order->get_total_refunded(), $snapshot['decimals'] );
+			$amount = FORUS_Policy::minor( (string) $local->get_amount(), $snapshot['decimals'] );
+		} catch ( InvalidArgumentException $error ) {
+			return $this->error( 'refund_local_accounting_review' );
+		}
+		if ( $amount !== $operation['amount'] || $now !== $prior + $operation['amount'] ) {
+			return $this->error( 'refund_local_accounting_review' );
+		}
+		return $local;
 	}
 
 	private function apply_status( $order ) {

@@ -14,10 +14,11 @@ function maybe_serialize($value) { return serialize($value); }
 function maybe_unserialize($value) { return unserialize($value); }
 function wp_cache_delete($name, $group) {}
 final class Test_Database {
-    public $options = 'wp_options'; public $last_error = ''; public $before_insert = null;
+    public $options = 'wp_options'; public $last_error = ''; public $before_insert = null; public $writes = 0;
     function prepare($sql, ...$args) { return array($sql, $args); }
     function get_var($query) { global $options; $name = $query[1][0]; return isset($options[$name]) ? serialize($options[$name]) : null; }
     function query($query) {
+        $this->writes++;
         global $options, $write_failure;
         if ($write_failure) return false;
         if ($this->before_insert) { $hook = $this->before_insert; $this->before_insert = null; $hook(); }
@@ -27,6 +28,7 @@ final class Test_Database {
         $options[$name] = unserialize($value); return 1;
     }
     function update($table, $data, $where, $formats, $where_formats) {
+        $this->writes++;
         global $options, $write_failure;
         if ($write_failure) return false;
         $options[$where['option_name']] = unserialize($data['option_value']); return 1;
