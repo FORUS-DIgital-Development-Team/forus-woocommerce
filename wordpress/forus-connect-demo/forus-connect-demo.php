@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FORUS Connect merchandise orders
  * Description: Isolated, unpaid Connect orders on the existing FORUS demonstration shop.
- * Version: 1.2.0
+ * Version: 1.3.0
  * Requires PHP: 8.1
  */
 namespace Forus\ConnectDemo;
@@ -20,6 +20,8 @@ AYvzrXiJYuCBADKlyOABUqKG2H6I/ZR9BBplAGfeUhkgX02l5+pEgulXm5ynRA5h
 CbPWqkD2cSZADkn1py3yZn3VQ7h4CVF3ZHktnevSyYfVAgMBAAE=
 -----END PUBLIC KEY-----
 PEM;
+// Presentation only. Never a gateway, payment instruction or balance.
+const DEMO_WALLETS = ['eZAR','MHX'];
 const CODES = ['MUG','TEE','HOODIE','CAP','BOTTLE','TOTE'];
 const LABELS = [
     'received'=>'Received', 'packing'=>'Packing', 'ready'=>'Ready for collection',
@@ -85,18 +87,20 @@ function owned($o,$who) {
       && $o->has_status('forus-demo') && !$o->is_paid() && !$o->get_transaction_id()
       && !$o->get_date_paid() && $o->get_currency()==='ZAR' && !$o->get_payment_method();
 }
-function summary($o,$progress=false) {
+function summary($o,$progress=false,$walletView=false) {
+    $wallet=$walletView?$o->get_meta('_forus_demo_wallet'):'';
+    $preview=in_array($wallet,DEMO_WALLETS,true)?['demoWallet'=>$wallet]:[];
     $changed=$o->get_meta('_forus_connect_changed');
-    return ($progress && $changed ? ['changedAt'=>$changed] : []) + ['ref'=>$o->get_meta('_forus_connect_ref'),'number'=>(string)$o->get_id(),
+    return $preview + ($progress && $changed ? ['changedAt'=>$changed] : []) + ['ref'=>$o->get_meta('_forus_connect_ref'),'number'=>(string)$o->get_id(),
         'at'=>gmdate('c',$o->get_date_created()->getTimestamp()),
         'method'=>$o->get_meta('_forus_connect_method'),'stage'=>$o->get_meta('_forus_connect_stage'),
         'lines'=>$o->get_meta('_forus_connect_lines'),'total'=>(int)round(100*(float)$o->get_total())];
 }
-function history($who,$progress=false) {
+function history($who,$progress=false,$walletView=false) {
     $found=wc_get_orders(['type'=>'shop_order','status'=>'wc-forus-demo','limit'=>21,
       'orderby'=>'date','order'=>'DESC','meta_query'=>[['key'=>'_forus_connect_owner','value'=>$who]]]);
     $result=[];
-    foreach($found as $o)if(owned($o,$who))$result[]=summary($o,$progress);
+    foreach($found as $o)if(owned($o,$who))$result[]=summary($o,$progress,$walletView);
     return envelope(['orders'=>array_slice($result,0,20),'more'=>count($result)>20]);
 }
 // The same order lock is used for shop actions and customer cancellation.
@@ -124,7 +128,7 @@ function receipt($in,$who,$cancel) {
             $o=wc_get_order($id);
             if(!owned($o,$who)||$o->get_meta('_forus_connect_stage')!=='cancelled')return blocked(423);
         }
-        return envelope(['order'=>summary($o,true)]);
+        return envelope(['order'=>summary($o,true,($in['walletView']??false)===true)]);
     }finally{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));}
 }
 function place($in,$who) {
@@ -136,7 +140,14 @@ function place($in,$who) {
     if($campaign!==null && !in_array($campaign,CODES,true))return blocked(400);
     if(!is_string($ref)||!preg_match('/^[a-f0-9-]{36}$/D',$ref)||!in_array($method,['collection','delivery'],true)
         ||!is_array($lines)||!array_is_list($lines)||count($lines)<1||count($lines)>14)return blocked(400);
-    $digest=hash('sha256',wp_json_encode($campaign===null?[$who,$ref,$method,$lines]:[$who,$ref,$method,$lines,$campaign]));
+    $wallet=$in['demoWallet']??null;
+    if($in['action']==='placeWalletDemo'){
+        if(!in_array($wallet,DEMO_WALLETS,true))return blocked(400);
+    }elseif($wallet!==null)return blocked(400);
+    // Preserve existing references byte for byte. New references bind the choice too.
+    $intent=$campaign===null?[$who,$ref,$method,$lines]:[$who,$ref,$method,$lines,$campaign];
+    if($wallet!==null)$intent[]=['demoWallet'=>$wallet];
+    $digest=hash('sha256',wp_json_encode($intent));
     $lock='fc_'.substr(hash('sha256',$who),0,48);
     if(1!==(int)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 3)',$lock)))return blocked(503);
     try{
@@ -146,7 +157,7 @@ function place($in,$who) {
             if(!is_array($prior)||($prior['digest']??'')!==$digest || empty($prior['order']))return blocked(423);
             $saved=wc_get_order($prior['order']);
             return owned($saved,$who) && $saved->get_meta('_forus_connect_ref')===$ref ?
-                envelope(['order'=>summary($saved)]) : blocked(423);
+                envelope(['order'=>summary($saved,false,$wallet!==null)]) : blocked(423);
         }
         if(\WC_Data_Store::load('webhook')->search_webhooks(['status'=>'active']))return blocked(503);
         $cat=catalogue();$items=[];$total=0;$count=0;
@@ -173,6 +184,7 @@ function place($in,$who) {
         $o->update_meta_data('_forus_connect_lines',array_values($items));
         // This is a navigation label only. Do not emit an ad event or a paid conversion.
         if($campaign!==null)$o->update_meta_data('_forus_connect_campaign','connect-'.strtolower($campaign));
+        if($wallet!==null)$o->update_meta_data('_forus_demo_wallet',$wallet);
         $o->update_meta_data('_forus_connect_method',$method);
         $o->update_meta_data('_forus_connect_stage','received');
         foreach($items as $sku=>$row){
@@ -187,7 +199,7 @@ function place($in,$who) {
         $o->set_total(wc_format_decimal($total/100,2));
         $oid=$o->save();
         if(!$oid||!owned($o,$who)||!update_option($slot,['digest'=>$digest,'order'=>$oid],false))return blocked(423);
-        return envelope(['order'=>summary($o)]);
+        return envelope(['order'=>summary($o,false,$wallet!==null)]);
     }finally{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));}
 }
 add_action('rest_api_init',function(){
@@ -196,12 +208,13 @@ add_action('rest_api_init',function(){
         'callback'=>function($r){
             $in=json_decode($r->get_body(),true);
             $action=$in['action']??'';
-            if($action==='list')return envelope(['products'=>array_values(array_column(catalogue(),'public'))]);
+            $view=($in['walletView']??false)===true;
+            if($action==='list')return envelope(($view?['walletReview'=>'demo-v1']:[])+['products'=>array_values(array_column(catalogue(),'public'))]);
             $who=$in['owner']??'';
             if(!is_string($who)||!preg_match('/^[a-f0-9]{64}$/D',$who))return blocked(403);
-            if($action==='history')return history($who,($in['progress']??null)===true);
+            if($action==='history')return history($who,($in['progress']??null)===true,$view);
             if($action==='receipt'||$action==='cancel')return receipt($in,$who,$action==='cancel');
-            if($action==='place')return place($in,$who);
+            if($action==='place'||$action==='placeWalletDemo')return place($in,$who);
             return blocked(400);
         }
     ]);
@@ -218,6 +231,8 @@ function can_update($o){
 }
 add_action('woocommerce_admin_order_data_after_order_details',function($o){
     if(!can_update($o))return;
+    $wallet=$o->get_meta('_forus_demo_wallet');
+    if(in_array($wallet,DEMO_WALLETS,true))echo '<p class="form-field form-field-wide">Wallet preview · '.esc_html($wallet).' · Unpaid</p>';
     $campaign=$o->get_meta('_forus_connect_campaign');
     if($campaign)echo '<p class="form-field form-field-wide">Demo campaign link · '.esc_html($campaign).'</p>';
     echo '<p class="form-field form-field-wide"><strong>FORUS Connect · Unpaid demo</strong><br>'.
