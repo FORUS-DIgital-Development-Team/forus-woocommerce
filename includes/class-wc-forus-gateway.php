@@ -177,6 +177,47 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 		exit( 200 === $code ? 'OK' : 'Unable to verify payment' );
 	}
 
+	// Authenticated, read-only final check. A browser redirect cannot authorise a charge.
+	public function authorize_wallet_order(): void {
+		nocache_headers();
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || 'live' !== $this->config['environment'] ||
+			'yes' !== $this->enabled || ! $this->api->can_retry_create() ) {
+			wp_send_json( array( 'error' => 'unavailable' ), 403 );
+		}
+		$raw = file_get_contents( 'php://input', false, null, 0, 4097 );
+		$sig = $_SERVER['HTTP_X_FORUS_AUTHORIZATION'] ?? '';
+		if ( ! is_string( $raw ) || strlen( $raw ) > 4096 || ! is_string( $sig ) ||
+			! FORUS_Policy::signature( 'authorize:' . $raw, $sig, $this->config['secret'] ) ) {
+			wp_send_json( array( 'error' => 'unavailable' ), 403 );
+		}
+		$data = json_decode( $raw, true );
+		if ( ! is_array( $data ) || ! is_int( $data['issued'] ?? null ) || abs( time() - $data['issued'] ) > 30 ||
+			! is_string( $data['nonce'] ?? null ) || ! preg_match( '/^[0-9a-f]{48}$/D', $data['nonce'] ) ||
+			! is_string( $data['order'] ?? null ) || ! preg_match( '/^[1-9][0-9]{0,18}$/D', $data['order'] ) ||
+			(string) (int) $data['order'] !== $data['order'] ) {
+			wp_send_json( array( 'error' => 'unavailable' ), 403 );
+		}
+		$order = wc_get_order( (int) $data['order'] );
+		$snapshot = $order ? $order->get_meta( '_forus_snapshot' ) : null;
+		try {
+			$amount = $order ? FORUS_Policy::minor( (string) $order->get_total(), 2 ) : null;
+		} catch ( InvalidArgumentException $error ) {
+			$amount = null;
+		}
+		if ( ! $order || ! $order->has_status( 'pending' ) || ! is_array( $snapshot ) || ! $amount ||
+			! $this->service->current_snapshot_matches( $order, $snapshot ) ||
+			'live' !== ( $snapshot['environment'] ?? '' ) || $this->config['merchant'] !== ( $snapshot['merchant'] ?? null ) ||
+			'ZAR' !== ( $data['currency'] ?? '' ) || $amount !== ( $data['amount'] ?? null ) ||
+			$amount !== ( $snapshot['amount'] ?? null ) || ( $data['reference'] ?? '' ) !== ( $snapshot['reference'] ?? null ) ||
+			( $data['session'] ?? '' ) !== ( $snapshot['session'] ?? null ) ||
+			$order->get_meta( '_forus_payment_session_id' ) !== $snapshot['session'] ||
+			(int) $order->get_meta( '_forus_checkout_expires' ) <= time() ||
+			'yes' === $order->get_meta( '_forus_manual_review' ) || ! $this->api->permits_mug_order( $order ) ) {
+			wp_send_json( array( 'error' => 'unavailable' ), 409 );
+		}
+		wp_send_json( array( 'permission' => hash_hmac( 'sha256', 'allow:' . $raw, $this->config['secret'] ) ) );
+	}
+
 	public function render_checkout_bridge(): void {
 		nocache_headers();
 		header( 'Referrer-Policy: no-referrer' );
@@ -222,6 +263,15 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 		}
 		$url = $order->get_meta( '_forus_checkout_url' );
 		$fields = $order->get_meta( '_forus_checkout_fields' );
+		if ( $live ) {
+			if ( ! is_array( $fields ) || FORUS_API::CONNECT_BASE . '/open' !== $url || ( $fields['Session'] ?? null ) !== $snapshot['session'] ) {
+				wp_die( 'Invalid wallet session.', '', array( 'response' => 409 ) );
+			}
+			// Connect binds this URL to the original order by digest. Keep the order key out of its database.
+			$fields['ReturnUrl'] = $order->get_checkout_order_received_url();
+			// Send only the shop origin, never an order key or signed click in the referrer.
+			header( 'Referrer-Policy: origin' );
+		}
 		if ( ! FORUS_Policy::https_url( $url, $this->config['checkout_hosts'] ) || ! is_array( $fields ) ) {
 			wp_die( 'Invalid checkout destination.', '', array( 'response' => 409 ) );
 		}

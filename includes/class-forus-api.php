@@ -11,6 +11,7 @@ interface FORUS_Adapter {
 }
 
 class FORUS_API implements FORUS_Adapter {
+	const CONNECT_BASE = 'https://connect.forus.digital/api/forus/woocommerce';
 	private array $config;
 
 	public function __construct( array $config ) {
@@ -19,6 +20,8 @@ class FORUS_API implements FORUS_Adapter {
 	public function ready(): bool {
 		if ( 'live' === ( $this->config['environment'] ?? '' ) ) {
 			return 'production' === wp_get_environment_type() && 'https://shop.forus.digital' === untrailingslashit( home_url() )
+				&& self::CONNECT_BASE . '/v1' === $this->config['base']
+				&& array( 'connect.forus.digital' ) === $this->config['checkout_hosts']
 				&& defined( 'FORUS_ADVERTISING_ORIGIN' ) && 'https://advertising.forus.digital' === FORUS_ADVERTISING_ORIGIN
 				&& strlen( $this->config['key'] ) >= 32 && 0 !== strpos( $this->config['key'], 'forus_test_' )
 				&& strlen( $this->config['secret'] ) >= 32 && ! empty( $this->config['merchant'] )
@@ -95,7 +98,12 @@ class FORUS_API implements FORUS_Adapter {
 			|| $body['amountMinor'] !== $request['amount'] || $body['currency'] !== $request['currency'] ) {
 			return $this->blocked();
 		}
-		$body['webhookSecret'] = $this->config['secret'];
+		if ( 'live' === $this->config['environment'] ) {
+			// Bind the already provisioned callback key without transmitting it.
+			$body['webhookProof'] = hash_hmac( 'sha256', 'connect-v1:' . $key . ':' . $body['merchantReference'], $this->config['secret'] );
+		} else {
+			$body['webhookSecret'] = $this->config['secret'];
+		}
 		$result = $this->request( '/payments/merchant-sessions', $body, $key );
 		$evidence = $this->normalize( $result );
 		if ( is_wp_error( $evidence ) || ! FORUS_Policy::evidence_matches( $evidence, $request + array( 'session' => $evidence['session'] ) )
@@ -107,6 +115,10 @@ class FORUS_API implements FORUS_Adapter {
 		}
 		$checkout = $result['checkout'] ?? null;
 		$fields = is_array( $checkout ) ? ( $checkout['fields'] ?? array() ) : array();
+		if ( 'live' === $this->config['environment'] && ( ! is_array( $checkout ) || ! is_array( $fields ) ||
+			self::CONNECT_BASE . '/open' !== ( $checkout['url'] ?? '' ) || ( $fields['Session'] ?? null ) !== $evidence['session'] ) ) {
+			return $this->blocked();
+		}
 		if ( ! is_array( $fields ) || ( $fields['Amount'] ?? null ) !== (string) $request['amount']
 			|| ( $fields['Currency'] ?? null ) !== $request['currency'] || 'Payment' !== ( $fields['TransactionType'] ?? null )
 			|| ! is_string( $fields['Checksum'] ?? null ) || ! preg_match( '/^[a-f0-9]{64}$/iD', $fields['Checksum'] ) ) {
@@ -172,7 +184,8 @@ class FORUS_API implements FORUS_Adapter {
 		}
 		$transaction = $data['provider_transaction_id'] ?? null;
 		if ( 'live' === $this->config['environment'] && ( 'forus_connect_wallet' !== ( $data['payment_method'] ?? null ) ||
-			( 'completed' === $data['status'] && null === $transaction ) ) ) {
+			( 'completed' === $data['status'] && ( ! is_string( $transaction ) || ! preg_match( '/^0x(?!0{64}$)[a-f0-9]{64}$/D', $transaction ) ) ) ||
+			( 'completed' !== $data['status'] && null !== $transaction ) ) ) {
 			return $this->blocked();
 		}
 		if ( null !== $transaction && ( ! is_string( $transaction ) || ! preg_match( '/^[A-Za-z0-9_.:-]{1,128}$/D', $transaction ) ) ) {
