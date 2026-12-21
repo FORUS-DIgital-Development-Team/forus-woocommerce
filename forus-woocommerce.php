@@ -2,8 +2,8 @@
 /**
  * Plugin Name: FORUS Payment Gateway
  * Plugin URI: https://developer.forus.digital/plugins/woocommerce
- * Description: FORUS hosted checkout integration. This build is blocked pending merchant API verification; see merchant diagnostics.
- * Version: 1.1.0-dev
+ * Description: Hosted FORUS Connect wallet checkout for the FORUS Digital mug pilot. Requires merchant provisioning and explicit activation.
+ * Version: 1.1.0-rc.1
  * Author: FORUS
  * Author URI: https://forus.digital
  * License: GPL-2.0-or-later
@@ -15,7 +15,7 @@
  */
 
 defined( 'ABSPATH' ) || exit;
-define( 'FORUS_WC_VERSION', '1.1.0-dev' );
+define( 'FORUS_WC_VERSION', '1.1.0-rc.1' );
 define( 'FORUS_WC_FILE', __FILE__ );
 define( 'FORUS_WC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
@@ -48,6 +48,9 @@ add_action( 'plugins_loaded', static function () {
 	} );
 	add_action( 'woocommerce_api_forus_checkout', static function () {
 		( new WC_FORUS_Gateway() )->render_checkout_bridge();
+	} );
+	add_action( 'woocommerce_api_forus_wallet_authorize', static function () {
+		( new WC_FORUS_Gateway() )->authorize_wallet_order();
 	} );
 	add_action( 'forus_reconcile_order', static function ( $order_id ) {
 		( new WC_FORUS_Gateway() )->reconcile( (int) $order_id );

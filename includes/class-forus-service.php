@@ -316,7 +316,7 @@ final class FORUS_Service {
 		);
 	}
 
-	private function current_snapshot_matches( $order, array $snapshot ): bool {
+	public function current_snapshot_matches( $order, array $snapshot ): bool {
 		try {
 			$current = $this->snapshot( $order );
 		} catch ( InvalidArgumentException $e ) {

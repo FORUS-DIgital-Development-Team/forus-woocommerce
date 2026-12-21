@@ -1,4 +1,12 @@
-## Merchant checkout integration — 15 November 2026
+## FORUS Digital wallet checkout candidate
+
+The live mug adapter is paired with the dedicated FORUS Connect service. It remains disabled by default. It requires a provisioned FORUS Digital merchant, the approved shop and Connect hosts, a live Advertising ticket for product 34 and both services' checkout switches. No production acceptance or automatic refunds are included.
+
+Connect signs a final order check before requesting payment. WooCommerce verifies the gateway settings, saved session, order status, amount, product and Advertising eligibility again. The customer must explicitly confirm payment in FORUS Connect. The shop retrieves authenticated status and requires the provider's transaction hash before recognising payment. Never ask a customer to pay again while a transfer is unresolved.
+
+The merchant API uses https://connect.forus.digital/api/forus/woocommerce/v1 and the checkout host is connect.forus.digital. Keep FORUS_MUG_LIVE_CHECKOUT false and the payment gateway disabled pending a separately approved release. See the paired Connect release notes in ops/woo-wallet/README.md for provisioning, pause and recovery.
+
+## Earlier sandbox integration — 15 November 2026
 
 [Merchant product advertising, checkout and WordPress sign-in](docs/product-advertising.md)
 

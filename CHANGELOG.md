@@ -1,5 +1,11 @@
 # Changelog
 
+## FORUS Digital wallet candidate, disabled
+
+- Pin the production mug gateway to the dedicated FORUS Connect endpoints and use proof of the shared webhook secret.
+- Recheck the signed order with WooCommerce immediately before wallet submission. Require a matching transfer hash for a completed live payment.
+- Preserve sandbox checkout separately. No live payments, automatic refunds or reward credits have been enabled.
+
 ## 1.1.0 — unreleased, BLOCKED — 15 November 2026
 
 ### Security and integrity
