@@ -38,6 +38,10 @@ add_action( 'plugins_loaded', static function () {
 	require_once __DIR__ . '/includes/class-wc-forus-gateway.php';
 	require_once __DIR__ . '/includes/class-forus-advertised-products.php';
 	FORUS_Advertised_Products::register();
+	if ( defined( 'FORUS_WC_UAT_REVIEW' ) && true === FORUS_WC_UAT_REVIEW ) {
+		require_once __DIR__ . '/includes/class-forus-wallet-review.php';
+		FORUS_Wallet_Review::register();
+	}
 	add_filter( 'woocommerce_payment_gateways', static function ( $gateways ) {
 		$gateways[] = 'WC_FORUS_Gateway';
 		return $gateways;
