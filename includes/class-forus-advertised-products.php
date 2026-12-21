@@ -7,6 +7,7 @@ final class FORUS_Advertised_Products {
 	const GROUP = 'forus-advertising';
 
 	public static function register(): void {
+		add_filter( 'woocommerce_thankyou_order_received_text', array( self::class, 'wallet_receipt' ), 10, 2 );
 		add_action( 'admin_menu', static function () {
 			add_submenu_page( 'woocommerce', 'FORUS Advertising', 'FORUS Advertising', 'manage_woocommerce', 'forus-advertising', array( self::class, 'settings' ) );
 		} );
@@ -50,6 +51,31 @@ final class FORUS_Advertised_Products {
 			}
 		} );
 		add_action( 'forus_advertising_refund', array( self::class, 'report' ), 10, 2 );
+	}
+
+	/** The return URL does not prove payment. Only show the shop's verified order state. */
+	public static function wallet_receipt( $text, $order ) {
+		if ( ! $order instanceof WC_Order || 'forus' !== $order->get_payment_method() ) {
+			return $text;
+		}
+		$snapshot = $order->get_meta( '_forus_snapshot' );
+		if ( ! is_array( $snapshot ) || 'live' !== ( $snapshot['environment'] ?? '' ) ) {
+			return $text;
+		}
+		$status = $order->get_meta( '_forus_last_status' );
+		if ( $order->has_status( 'refunded' ) ) {
+			return __( 'The shop has recorded a refund for this order. Contact the shop if you need help tracking it.', 'forus-woocommerce' );
+		}
+		if ( 'yes' === $order->get_meta( '_forus_manual_review' ) || ( 'yes' === $order->get_meta( '_forus_recovery_exhausted' ) && ! $order->is_paid() ) ) {
+			return __( 'The shop needs to verify your wallet payment. Please contact the shop with your order number before paying again.', 'forus-woocommerce' );
+		}
+		if ( 'completed' === $status && $order->is_paid() && $order->get_transaction_id() ) {
+			return __( 'FORUS Connect payment confirmed. FORUS Digital has received your mug order.', 'forus-woocommerce' );
+		}
+		if ( in_array( $status, array( 'failed', 'cancelled' ), true ) && ! $order->is_paid() ) {
+			return __( 'Your wallet payment did not complete. If your wallet shows a debit, contact the shop with your order number.', 'forus-woocommerce' );
+		}
+		return __( 'Order received. We are waiting for FORUS Connect to confirm your payment. Refresh this page for the latest status. Please do not pay again.', 'forus-woocommerce' );
 	}
 
 	private static function key(): string {
@@ -133,15 +159,17 @@ final class FORUS_Advertised_Products {
 			wp_die( 'This advertised product is no longer available.', '', array( 'response' => 410 ) );
 		}
 		if ( ! WC()->cart ) { wc_load_cart(); }
+		$live_mug = 34 === $id && self::production_mug_shop();
 		$available = WC()->payment_gateways()->get_available_payment_gateways();
 		if ( ! isset( $available['forus'] ) ) {
-			wc_add_notice( 'FORUS payment is currently unavailable for this item.', 'notice' );
+			wc_add_notice( $live_mug ? 'The LuckyX mug checkout is closed. Your cart has not changed.' : 'FORUS payment is currently unavailable for this item.', 'notice' );
 			wp_safe_redirect( get_permalink( $id ) ); exit;
 		}
 		$ticket = $_GET['forus_click'] ?? '';
 		$ticket = is_string( $ticket ) && strlen( $ticket ) <= 1600 && preg_match( '/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D', $ticket ) ? $ticket : '';
-		if ( 34 === $id && self::production_mug_shop() ) {
+		if ( $live_mug ) {
 			if ( 'FORUS-MUG-001' !== $p->get_sku() || ! $p->is_type( 'simple' ) || ! self::live_mug_ticket( $ticket ) ) {
+				wc_add_notice( 'This LuckyX link is no longer available. Your cart has not changed.', 'notice' );
 				wp_safe_redirect( get_permalink( $id ) ); exit;
 			}
 			foreach ( WC()->cart->get_cart() as $line ) {
@@ -232,6 +260,13 @@ final class FORUS_Advertised_Products {
 			$body = array( 'ticket' => $ticket, 'product' => (int) $line->get_product_id(), 'order' => (string) $order_id );
 			$snapshot = $order->get_meta( '_forus_snapshot' );
 			$live_mug = 34 === $body['product'] && is_array( $snapshot ) && 'live' === ( $snapshot['environment'] ?? null );
+			if ( 34 === $body['product'] && self::production_mug_shop() && ! $live_mug ) {
+				// No staging fallback when the original production payment binding is missing.
+				continue;
+			}
+			if ( $live_mug && ( ! $order->get_transaction_id() || 'yes' === $order->get_meta( '_forus_manual_review' ) ) ) {
+				continue;
+			}
 			if ( ! $line->get_meta( '_forus_ad_reported' ) ) {
 				if ( 'completed' !== $order->get_meta( '_forus_last_status' ) ) { $retry = true; continue; }
 				$result = self::send_report( $body, $live_mug );

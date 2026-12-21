@@ -23,6 +23,10 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 		$this->description = $this->get_option( 'description', 'Continue to FORUS secure checkout.' );
 		$this->enabled = $this->get_option( 'enabled', 'no' );
 		$this->config = $this->configuration();
+		if ( 'live' === $this->config['environment'] ) {
+			$this->title       = __( 'FORUS Connect wallet', 'forus-woocommerce' );
+			$this->description = __( 'Review your order total, including shipping, then confirm payment in FORUS Connect. This purchase earns no LuckyX entries or rewards.', 'forus-woocommerce' );
+		}
 		$this->api = new FORUS_API( $this->config );
 		$this->service = new FORUS_Service( $this->api, new FORUS_Store(), $this->config );
 		add_action( 'woocommerce_update_options_payment_gateways_forus', array( $this, 'process_admin_options' ) );
@@ -135,7 +139,10 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 		}
 		$result = $this->service->create( (int) $order_id );
 		if ( is_wp_error( $result ) ) {
-			wc_add_notice( __( 'FORUS checkout is currently unavailable. Please select another payment method or contact the merchant.', 'forus-woocommerce' ), 'error' );
+			$message = 'live' === $this->config['environment']
+				? __( 'We could not confirm your wallet checkout. If you authorised a payment, check your wallet and contact the shop before trying again.', 'forus-woocommerce' )
+				: __( 'FORUS checkout is currently unavailable. Please select another payment method or contact the merchant.', 'forus-woocommerce' );
+			wc_add_notice( $message, 'error' );
 			return array( 'result' => 'failure' );
 		}
 		$order = wc_get_order( $order_id );
@@ -171,36 +178,78 @@ class WC_FORUS_Gateway extends WC_Payment_Gateway {
 	}
 
 	public function render_checkout_bridge(): void {
+		nocache_headers();
+		header( 'Referrer-Policy: no-referrer' );
 		$id = isset( $_GET['order_id'] ) && is_scalar( $_GET['order_id'] ) ? absint( $_GET['order_id'] ) : 0;
 		$key = isset( $_GET['key'] ) && is_string( $_GET['key'] ) ? wp_unslash( $_GET['key'] ) : '';
 		$order = wc_get_order( $id );
-		if ( ! $this->api->can_retry_create() || ! $order || 'forus' !== $order->get_payment_method() || '' === $key || ! hash_equals( $order->get_order_key(), $key ) || ! in_array( $order->get_status(), array( 'pending', 'failed' ), true ) || (int) $order->get_meta( '_forus_checkout_expires' ) < time() ) {
+		if ( ! $order || 'forus' !== $order->get_payment_method() || '' === $key || ! hash_equals( $order->get_order_key(), $key ) ) {
 			wp_die( 'FORUS checkout is unavailable or expired.', '', array( 'response' => 403 ) );
+		}
+		// A second visit after a confirmed payment goes to the receipt, even during a pause.
+		if ( $order->is_paid() && 'completed' === $order->get_meta( '_forus_last_status' ) && $order->get_transaction_id() ) {
+			wp_safe_redirect( $order->get_checkout_order_received_url() );
+			exit;
+		}
+		if ( ! $this->api->can_retry_create() || ! in_array( $order->get_status(), array( 'pending', 'failed' ), true ) || (int) $order->get_meta( '_forus_checkout_expires' ) < time() ) {
+			wp_die( 'FORUS checkout is unavailable or expired.', '', array( 'response' => 403 ) );
+		}
+		$live = 'live' === $this->config['environment'];
+		if ( $live && ! $this->api->permits_mug_order( $order ) ) {
+			wp_die( esc_html__( 'This mug checkout has closed. If you already authorised payment, check your wallet and contact the shop before trying again.', 'forus-woocommerce' ), '', array( 'response' => 410 ) );
 		}
 		$evidence = $this->api->status( (string) $order->get_meta( '_forus_payment_session_id' ) );
 		$snapshot = $order->get_meta( '_forus_snapshot' );
 		if ( is_wp_error( $evidence ) || ! is_array( $snapshot ) || ! FORUS_Policy::evidence_matches( $evidence, $snapshot )
-			|| 'pending' !== $evidence['status'] || $order->get_currency() !== $snapshot['currency']
-			|| FORUS_Policy::minor( (string) $order->get_total(), $snapshot['decimals'] ) !== $snapshot['amount'] ) {
+			|| $order->get_currency() !== $snapshot['currency'] || ! is_int( $snapshot['decimals'] ?? null ) ) {
 			wp_die( 'Payment status must be reconciled before checkout can continue.', '', array( 'response' => 409 ) );
+		}
+		try {
+			$amount = FORUS_Policy::minor( (string) $order->get_total(), $snapshot['decimals'] );
+		} catch ( InvalidArgumentException $error ) {
+			$amount = null;
+		}
+		if ( $amount !== $snapshot['amount'] ) {
+			wp_die( 'The order total changed. Please contact the shop before paying.', '', array( 'response' => 409 ) );
+		}
+		if ( 'pending' !== $evidence['status'] ) {
+			if ( ! $live || 'completed' !== $evidence['status'] ) {
+				wp_die( 'This checkout is closed. Please contact the shop if your wallet shows a debit.', '', array( 'response' => 409 ) );
+			}
+			// The existing webhook and scheduled reconciliation own the order transition.
+			wp_safe_redirect( $order->get_checkout_order_received_url() );
+			exit;
 		}
 		$url = $order->get_meta( '_forus_checkout_url' );
 		$fields = $order->get_meta( '_forus_checkout_fields' );
 		if ( ! FORUS_Policy::https_url( $url, $this->config['checkout_hosts'] ) || ! is_array( $fields ) ) {
 			wp_die( 'Invalid checkout destination.', '', array( 'response' => 409 ) );
 		}
-		nocache_headers();
-		header( 'Referrer-Policy: no-referrer' );
 		header( 'X-Content-Type-Options: nosniff' );
-		header( 'Content-Security-Policy: default-src \'none\'; base-uri \'none\'; frame-ancestors \'none\'; form-action https://' . wp_parse_url( $url, PHP_URL_HOST ) );
-		echo '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>FORUS secure checkout</title></head><body><h1>Continue to secure checkout</h1><form method="post" action="' . esc_url( $url ) . '">';
+		$nonce = bin2hex( random_bytes( 16 ) );
+		header( "Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'nonce-$nonce'; form-action https://" . wp_parse_url( $url, PHP_URL_HOST ) );
+		echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>FORUS secure checkout</title>';
+		echo '<style nonce="' . esc_attr( $nonce ) . '">*{box-sizing:border-box}body{font:1rem/1.5 system-ui;color:#132f2c;background:#f3f7f5;margin:0;padding:1rem}main{max-width:29rem;margin:6vh auto;background:white;border:1px solid #d3e2db;border-radius:1rem;padding:clamp(1rem,5vw,2rem)}h1{font-size:1.5rem;line-height:1.2}strong{font-size:1.6rem}button{min-height:3rem;width:100%;font:inherit;font-weight:650;color:white;background:#105a48;border:0;border-radius:.5rem;cursor:pointer}small{color:#405950}a{color:#105a48;display:inline-block;margin-top:1rem}</style></head><body><main>';
+		if ( $live ) {
+			echo '<small>FORUS Digital · Order #' . esc_html( $order->get_order_number() ) . '</small><h1>The Daily Ritual Mug</h1>';
+			echo '<p>Order total including shipping<br><strong>' . esc_html( 'ZAR ' . number_format( $snapshot['amount'] / 100, 2, '.', ',' ) ) . '</strong></p>';
+			echo '<p>Confirm this amount in FORUS Connect. The shop will show your payment status when you return.</p>';
+			echo '<p><small>This purchase earns no LuckyX entries or rewards.</small></p>';
+		} else {
+			echo '<h1>Continue to secure checkout</h1>';
+		}
+		echo '<form method="post" action="' . esc_url( $url ) . '">';
 		foreach ( $fields as $name => $value ) {
 			if ( ! is_string( $value ) || ! is_string( $name ) ) {
 				wp_die( 'Invalid checkout fields.' );
 			}
 			echo '<input type="hidden" name="' . esc_attr( $name ) . '" value="' . esc_attr( $value ) . '">';
 		}
-		echo '<button type="submit">Continue to FORUS</button></form></body></html>';
+		echo '<button type="submit">' . ( $live ? 'Continue to FORUS Connect' : 'Continue to FORUS' ) . '</button></form>';
+		if ( $live ) {
+			echo '<a href="' . esc_url( wc_get_checkout_url() ) . '">Return to the shop checkout</a>';
+		}
+		echo '</main></body></html>';
 		exit;
 	}
 

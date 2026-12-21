@@ -36,7 +36,24 @@ class FORUS_API implements FORUS_Adapter {
 	}
 	public function can_retry_create(): bool {
 		return $this->ready() && ( 'live' !== $this->config['environment'] ||
-			( defined( 'FORUS_MUG_LIVE_CHECKOUT' ) && true === FORUS_MUG_LIVE_CHECKOUT ) );
+			( defined( 'FORUS_MUG_LIVE_CHECKOUT' ) && true === FORUS_MUG_LIVE_CHECKOUT
+				&& 'yes' === ( get_option( 'woocommerce_forus_settings', array() )['enabled'] ?? 'no' ) ) );
+	}
+
+	/** Check the same order and live campaign at creation and just before the hosted handoff. */
+	public function permits_mug_order( $order ): bool {
+		if ( 'live' !== $this->config['environment'] || ! $this->can_retry_create() || ! $order ||
+			'forus' !== $order->get_payment_method() || 'ZAR' !== $order->get_currency() || $order->is_paid() ) {
+			return false;
+		}
+		$lines = $order->get_items();
+		$line = count( $lines ) === 1 ? reset( $lines ) : null;
+		$product = $line ? $line->get_product() : null;
+		return $product && 34 === $product->get_id() && 'FORUS-MUG-001' === $product->get_sku()
+			&& $product->is_type( 'simple' ) && 'publish' === $product->get_status() && $product->is_purchasable()
+			&& has_term( 'forus-advertise', 'product_tag', 34 )
+			&& FORUS_Advertised_Products::live_mug_ticket( $line->get_meta( '_forus_ad_click' ) )
+			&& ! is_wp_error( $this->capabilities() );
 	}
 	public function supports_refunds(): bool {
 		if ( 'live' === $this->config['environment'] ) { return false; }
@@ -57,16 +74,8 @@ class FORUS_API implements FORUS_Adapter {
 		if ( ! $order || 'forus' !== $order->get_payment_method() || get_option( 'forus_attempt_' . $order->get_id() ) ) {
 			return $this->blocked();
 		}
-		if ( 'live' === $this->config['environment'] ) {
-			$lines = $order->get_items();
-			$line = count( $lines ) === 1 ? reset( $lines ) : null;
-			$product = $line ? $line->get_product() : null;
-			if ( ! $product || 34 !== $product->get_id() || 'FORUS-MUG-001' !== $product->get_sku() ||
-				! FORUS_Advertised_Products::live_mug_ticket( $line->get_meta( '_forus_ad_click' ) ) || ! has_term( 'forus-advertise', 'product_tag', 34 ) ||
-				'publish' !== $product->get_status() || ! $product->is_purchasable() ||
-				'ZAR' !== $order->get_currency() || is_wp_error( $this->capabilities() ) ) {
-				return $this->blocked();
-			}
+		if ( 'live' === $this->config['environment'] && ! $this->permits_mug_order( $order ) ) {
+			return $this->blocked();
 		}
 		$body = array(
 			'merchantReference' => $request['reference'], 'amountMinor' => $request['amount'],

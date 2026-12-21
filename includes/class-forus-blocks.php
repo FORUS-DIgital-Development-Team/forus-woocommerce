@@ -19,8 +19,8 @@ final class FORUS_Blocks extends \Automattic\WooCommerce\Blocks\Payments\Integra
 	public function get_payment_method_data() {
 		// Explicit public allowlist. Never serialize the settings object.
 		return array(
-			'title' => sanitize_text_field( $this->settings['title'] ?? 'FORUS' ),
-			'description' => sanitize_text_field( $this->settings['description'] ?? 'Continue to FORUS secure checkout.' ),
+			'title' => sanitize_text_field( $this->gateway->title ?? $this->settings['title'] ?? 'FORUS' ),
+			'description' => sanitize_text_field( $this->gateway->description ?? $this->settings['description'] ?? 'Continue to FORUS secure checkout.' ),
 			'available' => (bool) $this->is_active(),
 			'supports' => array( 'products' ),
 		);
