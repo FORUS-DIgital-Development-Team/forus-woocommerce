@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FORUS Connect merchandise orders
  * Description: Isolated, unpaid Connect orders on the existing FORUS demonstration shop.
- * Version: 1.0.1
+ * Version: 1.1.0
  * Requires PHP: 8.1
  */
 namespace Forus\ConnectDemo;
@@ -103,9 +103,11 @@ function place($in,$who) {
     $ref=$in['ref']??'';
     $method=$in['method']??'';
     $lines=$in['lines']??[];
+    $campaign=$in['campaign']??null;
+    if($campaign!==null && !in_array($campaign,CODES,true))return blocked(400);
     if(!is_string($ref)||!preg_match('/^[a-f0-9-]{36}$/D',$ref)||!in_array($method,['collection','delivery'],true)
         ||!is_array($lines)||!array_is_list($lines)||count($lines)<1||count($lines)>14)return blocked(400);
-    $digest=hash('sha256',wp_json_encode([$who,$ref,$method,$lines]));
+    $digest=hash('sha256',wp_json_encode($campaign===null?[$who,$ref,$method,$lines]:[$who,$ref,$method,$lines,$campaign]));
     $lock='fc_'.substr(hash('sha256',$who),0,48);
     if(1!==(int)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 3)',$lock)))return blocked(503);
     try{
@@ -127,6 +129,7 @@ function place($in,$who) {
             $count+=$qty;$total+=$qty*$line['unit'];
         }
         if($count>20 || $total<1)return blocked();
+        if($campaign!==null&&!in_array($campaign,array_column($items,'code'),true))return blocked();
         // Fence before Woo writes. A crash leaves a hold, never a second order.
         if(!add_option($slot,['digest'=>$digest,'order'=>0],'',false))return blocked(423);
         $o=new \WC_Order();
@@ -139,6 +142,8 @@ function place($in,$who) {
         $o->update_meta_data('_forus_connect_owner',$who);
         $o->update_meta_data('_forus_connect_ref',$ref);
         $o->update_meta_data('_forus_connect_lines',array_values($items));
+        // This is a navigation label only. Do not emit an ad event or a paid conversion.
+        if($campaign!==null)$o->update_meta_data('_forus_connect_campaign','connect-'.strtolower($campaign));
         $o->update_meta_data('_forus_connect_method',$method);
         $o->update_meta_data('_forus_connect_stage','received');
         foreach($items as $sku=>$row){
@@ -183,6 +188,8 @@ function can_update($o){
 }
 add_action('woocommerce_admin_order_data_after_order_details',function($o){
     if(!can_update($o))return;
+    $campaign=$o->get_meta('_forus_connect_campaign');
+    if($campaign)echo '<p class="form-field form-field-wide">Demo campaign link · '.esc_html($campaign).'</p>';
     echo '<p class="form-field form-field-wide"><strong>FORUS Connect · Unpaid demo</strong><br>'.
       esc_html(ucfirst($o->get_meta('_forus_connect_method')).' · '.(LABELS[$o->get_meta('_forus_connect_stage')]??'Review')).
       '<br>Use Order actions to simulate progress. Do not ship or collect payment.</p>';
