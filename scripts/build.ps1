@@ -32,3 +32,29 @@ try {
 $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()
 Set-Content -LiteralPath ($archivePath + '.sha256') -Value ($digest + '  forus-woocommerce-v1.1.0.zip') -Encoding utf8
 Write-Output ('Validated ' + $paths.Count + ' package files; SHA256 ' + $digest)
+
+# WordPress sites can install identity independently of WooCommerce.
+$identityRoot = Join-Path $projectRoot 'wordpress/forus-identity'
+$identityArchive = Join-Path $outputDir 'forus-identity-0.1.0.zip'
+$identityName = 'forus-identity/forus-identity.php'
+$identityBytes = [IO.File]::ReadAllBytes((Join-Path $identityRoot 'forus-identity.php'))
+$stream = [IO.File]::Open($identityArchive, [IO.FileMode]::Create)
+try {
+    $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $entry = $zip.CreateEntry($identityName)
+        $entry.LastWriteTime = [DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero)
+        $file = $entry.Open()
+        try { $file.Write($identityBytes,0,$identityBytes.Length) } finally { $file.Dispose() }
+    } finally { $zip.Dispose() }
+} finally { $stream.Dispose() }
+$read = [IO.Compression.ZipFile]::OpenRead($identityArchive)
+try {
+    if ($read.Entries.Count -ne 1 -or $read.Entries[0].FullName -cne $identityName) { throw 'Unexpected identity archive layout' }
+    $file = $read.Entries[0].Open()
+    try {
+        $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($file))
+        if ($actual -cne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($identityBytes))) { throw 'Identity package content mismatch' }
+    } finally { $file.Dispose() }
+} finally { $read.Dispose() }
+Write-Output "Validated WordPress identity package $identityArchive"

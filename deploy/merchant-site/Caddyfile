@@ -1,0 +1,18 @@
+{$SITE_ADDRESS} {
+  encode zstd gzip
+  @adProduct query forus_product=*
+  @adTicket query forus_click=*
+  @private path /wp-config.php /.env /.git/* /xmlrpc.php
+  route {
+    # The outer response handlers run last, including on Woo redirects.
+    header @adProduct >Referrer-Policy no-referrer
+    header @adTicket >Referrer-Policy no-referrer
+    header {
+      X-Content-Type-Options nosniff
+      Referrer-Policy strict-origin-when-cross-origin
+      -Server
+    }
+    respond @private 404
+    reverse_proxy wordpress:80
+  }
+}
